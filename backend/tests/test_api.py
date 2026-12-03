@@ -303,3 +303,89 @@ def test_dashboard_widgets_hardware_and_automation_rules(client: TestClient) -> 
     snap = client.get('/api/devices', headers=headers).json()
     light2 = next(d for d in snap['devices'] if d['id'] == 'dev-light-2')
     assert light2['isOn'] is True
+
+
+def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClient) -> None:
+    # 1. Verify Admin portal, Swagger docs, OpenAPI schema, and Hardware Guide
+    assert client.get('/admin').status_code == 200
+    assert client.get('/docs').status_code == 200
+    assert client.get('/hardware-guide').status_code == 200
+    openapi = client.get('/openapi.json').json()
+    assert '/api/iot/telemetry' in openapi['paths']
+    assert '/api/iot/commands' in openapi['paths']
+
+    # 2. user1 login by short username works & has ZERO mockup data
+    u1_login = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'})
+    assert u1_login.status_code == 200
+    u1_token = u1_login.json()['token']
+    u1_headers = {'Authorization': f'Bearer {u1_token}'}
+
+    u1_snap = client.get('/api/devices', headers=u1_headers).json()
+    assert u1_snap['devices'] == []
+    assert u1_snap['telemetryHistory'] == []
+    assert u1_snap['alerts'] == []
+    assert u1_snap['eventLog'] == []
+    assert u1_snap['widgets'] == []
+    assert u1_snap['sensors']['temperature'] == 0.0
+    assert u1_snap['sensors']['humidity'] == 0.0
+    assert u1_snap['sensors']['gasLevel'] == 0
+    assert u1_snap['sensors']['smokeLevel'] == 0
+    assert u1_snap['sensors']['lastHardwareSeenAt'] is None
+
+    # 3. Hardware pushes real data using user1 device token -> updates ONLY user1
+    hw_push = client.post(
+        '/api/iot/telemetry',
+        headers={'x-device-token': 'sh_user1_hw_token'},
+        json={'temperature': 31.2, 'humidity': 62.5, 'gasLevel': 24, 'smokeLevel': 19},
+    )
+    assert hw_push.status_code == 200
+    assert hw_push.json()['targetUserId'] == 'user-1'
+
+    u1_after = client.get('/api/devices', headers=u1_headers).json()
+    assert u1_after['sensors']['temperature'] == 31.2
+    assert u1_after['sensors']['humidity'] == 62.5
+    assert u1_after['sensors']['source'] == 'hardware'
+    assert len(u1_after['telemetryHistory']) == 1
+
+    # 4. Create device on user1 -> hardware polls /api/iot/commands & acknowledges
+    dev_res = client.post(
+        '/api/devices',
+        headers=u1_headers,
+        json={'name': 'Quạt phòng khách', 'room': 'living_room', 'type': 'fan', 'gpioPin': 'PD2'},
+    )
+    assert dev_res.status_code == 201
+    dev_id = dev_res.json()['device']['id']
+
+    toggle = client.patch(f'/api/devices/{dev_id}', headers=u1_headers, json={'isOn': True})
+    assert toggle.status_code == 200
+
+    cmds_res = client.get('/api/iot/commands', headers={'x-device-token': 'sh_user1_hw_token'})
+    assert cmds_res.status_code == 200
+    cmds = cmds_res.json()['commands']
+    assert len(cmds) >= 1
+    assert cmds[-1]['isOn'] is True
+
+    ack_res = client.post(
+        '/api/iot/commands/ack',
+        headers={'x-device-token': 'sh_user1_hw_token'},
+        json={'commandIds': [c['id'] for c in cmds]},
+    )
+    assert ack_res.status_code == 200
+    assert ack_res.json()['acknowledged'] == len(cmds)
+
+    # 5. Admin API creates and deletes clean user
+    created = client.post(
+        '/api/admin/users',
+        json={
+            'username': 'user2',
+            'email': 'user2@smarthome.vn',
+            'password': 'password123',
+            'name': 'User 2 Real HW',
+            'cleanMode': True,
+        },
+    )
+    assert created.status_code == 201
+    created_id = created.json()['user']['id']
+    listed = client.get('/api/admin/users').json()['users']
+    assert any(u['id'] == created_id and u['dataMode'] == 'clean' for u in listed)
+    assert client.delete(f'/api/admin/users/{created_id}').status_code == 200

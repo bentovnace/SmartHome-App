@@ -353,7 +353,8 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
 
     refreshSnapshot();
 
-    const wsUrl = backendUrl.replace(/^http/, 'ws') + '/ws';
+    const wsQuery = token && token !== 'mock-token' ? `?token=${encodeURIComponent(token)}` : '';
+    const wsUrl = backendUrl.replace(/^http/, 'ws') + '/ws' + wsQuery;
     let ws: WebSocket | null = null;
     let closedByCleanup = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -437,7 +438,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [applySnapshot, backendUrl, connectionMode, hydrated, refreshSnapshot, user]);
+  }, [applySnapshot, backendUrl, connectionMode, hydrated, refreshSnapshot, token, user]);
 
   // 1-second local clock tick for offline (>60s) detection & door countdown timers
   useEffect(() => {
@@ -578,6 +579,12 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
+        setDevices([]);
+        setTelemetryHistory([]);
+        setAlerts([]);
+        setEventLog([]);
+        setWidgets([]);
+        setAutomationRules([]);
         const res = await BackendApi.login(backendUrl, trimmedEmail, password);
         setToken(res.token);
         setUser(res.user);
@@ -624,6 +631,12 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      setDevices([]);
+      setTelemetryHistory([]);
+      setAlerts([]);
+      setEventLog([]);
+      setWidgets([]);
+      setAutomationRules([]);
       const res = await BackendApi.register(backendUrl, { ...payload, name: resolvedName });
       setToken(res.token);
       setUser(res.user);
@@ -636,6 +649,12 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     setUser(null);
     setToken(null);
+    setDevices([]);
+    setTelemetryHistory([]);
+    setAlerts([]);
+    setEventLog([]);
+    setWidgets([]);
+    setAutomationRules([]);
     await AsyncStorage.multiRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER]);
   }, []);
 

@@ -82,7 +82,7 @@ export default function LoginScreen() {
                 onChangeText={setEmail}
                 keyboardType="email-address"
                 autoCapitalize="none"
-                placeholder="email@example.com"
+                placeholder="Email hoặc tên tài khoản (vd: user1)"
                 placeholderTextColor={colors.textMuted}
               />
             </View>

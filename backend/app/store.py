@@ -31,12 +31,103 @@ def create_initial_history() -> list[dict[str, Any]]:
     return points
 
 
+def create_clean_workspace(
+    username: str,
+    door_pin: str = '123456',
+    device_token: str | None = None,
+) -> dict[str, Any]:
+    """Create a 100% clean workspace with zero mockup devices, alerts, or telemetry."""
+    now = now_iso()
+    return {
+        'simulatorEnabled': False,
+        'devices': [],
+        'doorLock': {
+            'id': 'lock-main-door',
+            'name': 'Khóa cửa chính',
+            'room': 'entrance',
+            'gpioPin': 'PD6',
+            'isLocked': True,
+            'doorState': 'IDLE',
+            'pulseSeconds': 3,
+            'restSeconds': 5,
+            'failedAttempts': 0,
+            'appLockedUntil': None,
+            'restUntil': None,
+            'pulseUntil': None,
+            'mustChangeDefaultPin': False,
+            'pinHash': hash_secret(door_pin),
+            'pinLength': len(door_pin),
+            'lastChangedAt': now,
+            'lastActionBy': 'Chưa mở lần nào',
+            'lastSource': 'SYSTEM',
+            'rfidCards': [],
+        },
+        'sensors': {
+            'temperature': 0.0,
+            'humidity': 0.0,
+            'gasLevel': 0,
+            'smokeLevel': 0,
+            'flameDetected': False,
+            'alarmState': 'SAFE',
+            'fireAlertActive': False,
+            'buzzerMuted': False,
+            'sensorFault': False,
+            'sensorFaultDetail': '',
+            'warmupRemainingSec': 0,
+            'fireEscapeTriggered': False,
+            'lastHardwareSeenAt': None,
+            'source': 'hardware',
+            'updatedAt': now,
+        },
+        'telemetryHistory': [],
+        'alerts': [],
+        'eventLog': [],
+        'queuedCommands': [],
+        'hardware': {
+            'deviceName': f'SmartHome ({username})',
+            'boardType': 'STM32F407 + ESP8266',
+            'mcuType': 'STM32F407VET6',
+            'uartBaud': 115200,
+            'offlineTimeoutSec': 60,
+            'authToken': device_token or ('sh_' + secrets.token_hex(12)),
+            'heartbeatSec': 2,
+        },
+        'widgets': [],
+        'automationRules': [],
+    }
+
+
+def create_user1_record(now: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    ts = now or now_iso()
+    user_record = {
+        'id': 'user-1',
+        'username': 'user1',
+        'name': 'user1',
+        'email': 'user1@smarthome.vn',
+        'passwordHash': hash_secret('123456'),
+        'phone': '',
+        'alertEmail': 'user1@smarthome.vn',
+        'smsEnabled': False,
+        'emailEnabled': True,
+        'dataMode': 'clean',
+        'createdAt': ts,
+    }
+    workspace = create_clean_workspace(
+        username='user1',
+        door_pin='123456',
+        device_token='sh_user1_hw_token',
+    )
+    return user_record, workspace
+
+
 def create_seed_database() -> dict[str, Any]:
     now = now_iso()
+    user1, user1_ws = create_user1_record(now)
     return {
         'users': [
             {
                 'id': 'user-demo-1',
+                'username': 'demo',
                 'name': 'Chủ nhà',
                 'email': 'demo@smarthome.vn',
                 'passwordHash': hash_secret('123456'),
@@ -44,8 +135,10 @@ def create_seed_database() -> dict[str, Any]:
                 'alertEmail': 'demo@smarthome.vn',
                 'smsEnabled': True,
                 'emailEnabled': True,
+                'dataMode': 'demo',
                 'createdAt': now,
-            }
+            },
+            user1,
         ],
         'devices': [
             {
@@ -124,6 +217,7 @@ def create_seed_database() -> dict[str, Any]:
                 'timestamp': now,
             }
         ],
+        'queuedCommands': [],
         'hardware': {
             'deviceName': 'SmartHome Hub',
             'boardType': 'STM32F407 + ESP8266',
@@ -190,8 +284,8 @@ def create_seed_database() -> dict[str, Any]:
             {
                 'id': 'w-sw-light2',
                 'title': 'Đèn 2',
-                'pin': 'PF11',
                 'widgetType': 'switch',
+                'pin': 'PF11',
                 'deviceId': 'dev-light-2',
                 'accentColor': '#0EA5E9',
                 'size': 'half',
@@ -238,7 +332,7 @@ def create_seed_database() -> dict[str, Any]:
             },
             {
                 'id': 'rule-fire-smoke',
-                'name': 'Báo động cháy khi khói cao (≥ 200 ppm)',
+                'name': 'Báo động cháy khói (≥ 200 ppm)',
                 'sensor': 'smokeLevel',
                 'operator': '>=',
                 'threshold': 200,
@@ -259,6 +353,9 @@ def create_seed_database() -> dict[str, Any]:
                 'enabled': True,
             },
         ],
+        'workspaces': {
+            user1['id']: user1_ws,
+        },
     }
 
 
@@ -274,15 +371,30 @@ class JsonStore:
                 parsed = json.loads(self.file_path.read_text(encoding='utf-8'))
                 if isinstance(parsed, dict) and 'users' in parsed and 'devices' in parsed:
                     seeded = create_seed_database()
-                    for key in ('hardware', 'widgets', 'automationRules', 'eventLog'):
+                    dirty = False
+                    for key in ('hardware', 'widgets', 'automationRules', 'eventLog', 'queuedCommands'):
                         if key not in parsed:
                             parsed[key] = seeded[key]
+                            dirty = True
+                    if 'workspaces' not in parsed or not isinstance(parsed.get('workspaces'), dict):
+                        parsed['workspaces'] = {}
+                        dirty = True
                     if isinstance(parsed.get('doorLock'), dict):
                         for k, v in seeded['doorLock'].items():
                             parsed['doorLock'].setdefault(k, v)
                     if isinstance(parsed.get('sensors'), dict):
                         for k, v in seeded['sensors'].items():
                             parsed['sensors'].setdefault(k, v)
+                    if not any(
+                        u.get('id') == 'user-1' or u.get('username') == 'user1'
+                        for u in parsed['users']
+                    ):
+                        user1, user1_ws = create_user1_record()
+                        parsed['users'].append(user1)
+                        parsed['workspaces'][user1['id']] = user1_ws
+                        dirty = True
+                    if dirty:
+                        self._persist(parsed)
                     return parsed
             except Exception:
                 pass
@@ -298,6 +410,43 @@ class JsonStore:
 
     def save(self) -> None:
         self._persist(self.data)
+
+    def find_user(self, identifier: str) -> dict[str, Any] | None:
+        norm = identifier.strip().lower()
+        if not norm:
+            return None
+        for u in self.data.get('users', []):
+            if (
+                u.get('email', '').lower() == norm
+                or u.get('username', '').lower() == norm
+                or u.get('id', '').lower() == norm
+            ):
+                return u
+        return None
+
+    def get_workspace(self, user_id: str | None = None) -> dict[str, Any]:
+        workspaces = self.data.setdefault('workspaces', {})
+        if user_id and user_id in workspaces:
+            return workspaces[user_id]
+        return self.data
+
+    def resolve_hardware_user_id(
+        self,
+        device_token: str | None = None,
+        target_user: str | None = None,
+    ) -> str | None:
+        token = (device_token or '').strip()
+        if token:
+            for uid, ws in self.data.get('workspaces', {}).items():
+                if ws.get('hardware', {}).get('authToken') == token:
+                    return uid
+            if self.data.get('hardware', {}).get('authToken') == token:
+                return 'user-demo-1'
+        if target_user:
+            user = self.find_user(target_user)
+            if user:
+                return user['id']
+        return None
 
     @staticmethod
     def to_public_user(user: dict[str, Any]) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 RoomKey = Literal['living_room', 'bedroom', 'kitchen', 'bathroom', 'entrance']
 DeviceType = Literal['light', 'ac', 'fan', 'plug', 'speaker']
@@ -9,15 +9,41 @@ DeviceType = Literal['light', 'ac', 'fan', 'plug', 'speaker']
 
 class RegisterRequest(BaseModel):
     name: str = ''
-    email: str = Field(..., min_length=3)
+    email: str = Field(..., min_length=3, description='Email hoặc tên đăng nhập (tối thiểu 3 ký tự)')
     password: str = Field(..., min_length=6)
     phone: str = ''
     alertEmail: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
-    email: str
+    email: str = Field(..., description='Email hoặc username (ví dụ: user1 hoặc demo@smarthome.vn)')
     password: str
+
+
+class AdminUserCreateRequest(BaseModel):
+    username: str = Field(default='', description='Tên đăng nhập ngắn gọn (ví dụ: user1, nha_bep)')
+    email: str = Field(..., min_length=3, description='Email hoặc tên đăng nhập')
+    password: str = Field(..., min_length=6)
+    name: str = ''
+    phone: str = ''
+    alertEmail: Optional[str] = None
+    cleanMode: bool = Field(
+        default=True,
+        description='True = Không tạo dữ liệu mockup, chỉ nhận dữ liệu phần cứng thật',
+    )
+    doorPin: str = Field(default='123456', pattern=r'^\d{4,6}$')
+    smsEnabled: bool = False
+    emailEnabled: bool = True
+
+
+class AdminUserPatchRequest(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    alertEmail: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+    cleanMode: Optional[bool] = None
+    simulatorEnabled: Optional[bool] = None
+    regenerateDeviceToken: Optional[bool] = None
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -81,16 +107,57 @@ class FireSimulateRequest(BaseModel):
 
 
 class TelemetryIngestRequest(BaseModel):
-    temperature: Optional[float] = None
-    humidity: Optional[float] = None
-    gasLevel: Optional[int] = None
-    smokeLevel: Optional[int] = None
-    flameDetected: Optional[bool] = None
-    sensorFault: Optional[bool] = None
-    sensorFaultDetail: Optional[str] = None
-    warmupRemainingSec: Optional[int] = None
-    deviceIp: Optional[str] = None
-    uartLine: Optional[str] = None
+    model_config = ConfigDict(
+        json_schema_extra={
+            'examples': [
+                {
+                    'targetUser': 'user1',
+                    'temperature': 29.4,
+                    'humidity': 61.2,
+                    'gasLevel': 18,
+                    'smokeLevel': 15,
+                    'flameDetected': False,
+                    'sensorFault': False,
+                    'warmupRemainingSec': 0,
+                    'deviceIp': '192.168.1.100',
+                },
+                {
+                    'targetUser': 'user1',
+                    'uartLine': 'ENV:294,612,18,15',
+                },
+            ]
+        }
+    )
+
+    temperature: Optional[float] = Field(default=None, description='Nhiệt độ (°C)')
+    humidity: Optional[float] = Field(default=None, description='Độ ẩm (%)')
+    gasLevel: Optional[int] = Field(default=None, description='Nồng độ khí Gas (ppm)')
+    smokeLevel: Optional[int] = Field(default=None, description='Nồng độ khói (ppm)')
+    flameDetected: Optional[bool] = Field(default=None, description='Phát hiện tia lửa (true/false)')
+    sensorFault: Optional[bool] = Field(default=None, description='Báo lỗi cảm biến')
+    sensorFaultDetail: Optional[str] = Field(default=None, description='Chi tiết lỗi cảm biến')
+    warmupRemainingSec: Optional[int] = Field(default=None, description='Thời gian làm nóng cảm biến (0-180s)')
+    deviceIp: Optional[str] = Field(default=None, description='IP LAN nội bộ của ESP8266')
+    uartLine: Optional[str] = Field(
+        default=None,
+        description='Chuỗi UART thô từ STM32 (ví dụ: ENV:294,612,18,15 hoặc STATE:1,0,0,0 hoặc EVT:1,OPEN,APP)',
+    )
+    light1: Optional[bool] = Field(default=None, description='Đồng bộ trạng thái công tắc 1 (Relay IN1)')
+    light2: Optional[bool] = Field(default=None, description='Đồng bộ trạng thái công tắc 2 (Relay IN2)')
+    doorLocked: Optional[bool] = Field(default=None, description='Đồng bộ trạng thái khóa cửa (true = đang khóa)')
+    targetUser: Optional[str] = Field(
+        default=None,
+        description='Username hoặc email tài khoản nhận dữ liệu (ví dụ: user1). Không cần nếu đã gửi header x-device-token.',
+    )
+    deviceToken: Optional[str] = Field(
+        default=None,
+        description='Token phần cứng của tài khoản (tương đương header x-device-token)',
+    )
+
+
+class CommandAckRequest(BaseModel):
+    commandIds: list[str] = Field(..., min_length=1, description='Danh sách ID lệnh phần cứng đã thực thi')
+    targetUser: Optional[str] = Field(default=None, description='Username hoặc email nếu không dùng x-device-token')
 
 
 class UartCommandRequest(BaseModel):

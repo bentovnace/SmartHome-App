@@ -26,8 +26,11 @@
 // ====== CẤU HÌNH BẢO MẬT (ĐIỀN TRƯỚC KHI NẠP, KHÔNG ĐƯA LÊN GIT) ======
 const char* WIFI_SSID = "YOUR_WIFI_SSID";
 const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
-const char* PYTHON_BACKEND_URL = "http://192.168.1.50:4000/api/iot/telemetry";
-const char* IOT_DEVICE_KEY = ""; // Đặt nếu .env backend bật IOT_DEVICE_KEY
+const char* PYTHON_BACKEND_URL = "https://smarthome-backend-i7q3.onrender.com/api/iot/telemetry";
+const char* PYTHON_COMMANDS_URL = "https://smarthome-backend-i7q3.onrender.com/api/iot/commands";
+const char* PYTHON_ACK_URL = "https://smarthome-backend-i7q3.onrender.com/api/iot/commands/ack";
+const char* DEVICE_TOKEN = "sh_user1_hw_token"; // Token cua tai khoan user1 (/admin)
+const char* IOT_DEVICE_KEY = ""; // Dat neu .env backend bat IOT_DEVICE_KEY
 
 ESP8266WebServer server(80);
 
@@ -53,10 +56,14 @@ void sendCorsHeaders() {
 
 void pushTelemetryToBackend(const String& rawLine) {
   if (WiFi.status() != WL_CONNECTED || strlen(PYTHON_BACKEND_URL) == 0) return;
-  WiFiClient client;
+  WiFiClientSecure client;
+  client.setInsecure();
   HTTPClient http;
   if (http.begin(client, PYTHON_BACKEND_URL)) {
     http.addHeader("Content-Type", "application/json");
+    if (strlen(DEVICE_TOKEN) > 0) {
+      http.addHeader("x-device-token", DEVICE_TOKEN);
+    }
     if (strlen(IOT_DEVICE_KEY) > 0) {
       http.addHeader("x-device-key", IOT_DEVICE_KEY);
     }
@@ -69,6 +76,30 @@ void pushTelemetryToBackend(const String& rawLine) {
     json += "\"uartLine\":\"" + rawLine + "\"";
     json += "}";
     http.POST(json);
+    http.end();
+  }
+}
+
+void pollBackendCommands() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  if (http.begin(client, PYTHON_COMMANDS_URL)) {
+    if (strlen(DEVICE_TOKEN) > 0) {
+      http.addHeader("x-device-token", DEVICE_TOKEN);
+    }
+    int code = http.GET();
+    if (code == 200) {
+      String payload = http.getString();
+      if (payload.indexOf("\"uartLine\":\"") >= 0) {
+        int start = payload.indexOf("\"uartLine\":\"") + 12;
+        int end = payload.indexOf("\"", start);
+        if (end > start) {
+          Serial.println(payload.substring(start, end));
+        }
+      }
+    }
     http.end();
   }
 }
@@ -189,5 +220,6 @@ void loop() {
 
   if (millis() - lastBackendPush >= 2000) {
     lastBackendPush = millis();
+    pollBackendCommands();
   }
 }

@@ -505,8 +505,29 @@ export default function HomeScreen() {
         </View>
 
         {/* Clean 2-Column Unified Device Grid */}
-        <View style={styles.deviceGrid}>
-          {filteredDevices.map((device) => (
+        {filteredDevices.length === 0 ? (
+          <View
+            style={{
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 20,
+              padding: 18,
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <Ionicons name="hardware-chip-outline" size={26} color={colors.primary} />
+            <Text style={{ fontSize: 14, fontWeight: '800', color: colors.textDark }}>
+              Chưa có thiết bị nào
+            </Text>
+            <Text style={{ fontSize: 12, color: colors.textMuted, textAlign: 'center' }}>
+              Chạm &quot;Tùy chỉnh&quot; rồi chọn &quot;Thêm Thiết bị&quot; để gắn công tắc / đèn cho phần cứng thật.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.deviceGrid}>
+            {filteredDevices.map((device) => (
             <TouchableOpacity
               key={device.id}
               activeOpacity={0.88}
@@ -605,7 +626,8 @@ export default function HomeScreen() {
               </View>
             </TouchableOpacity>
           ))}
-        </View>
+          </View>
+        )}
       </ScrollView>
 
       <WidgetConfigModal

@@ -19,16 +19,32 @@ FIRE_GAS_THRESHOLD = 200
 TEMP_WARN_THRESHOLD = 45.0
 FIRE_TEMP_THRESHOLD = 57.0
 EVENT_LOG_LIMIT = 100
+COMMAND_QUEUE_LIMIT = 30
 COMMAND_MAX_AGE_SEC = 10.0
 
 
 class IotService:
     def __init__(self, store: JsonStore) -> None:
         self.store = store
-        self.ws_clients: set[WebSocket] = set()
+        self.ws_clients: dict[WebSocket, str] = {}
         self.simulator_enabled: bool = True
 
-    def append_event(self, code: str, source: str, message: str) -> dict[str, Any]:
+    def _workspace_key(self, user_id: str | None = None) -> str:
+        if user_id and user_id in self.store.data.get('workspaces', {}):
+            return user_id
+        return 'user-demo-1'
+
+    def _workspace(self, user_id: str | None = None) -> dict[str, Any]:
+        return self.store.get_workspace(user_id)
+
+    def append_event(
+        self,
+        code: str,
+        source: str,
+        message: str,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        state = self._workspace(user_id)
         evt = {
             'id': f'evt-{int(time.time() * 1000)}-{secrets.token_hex(2)}',
             'code': code,
@@ -36,13 +52,47 @@ class IotService:
             'message': message,
             'timestamp': now_iso(),
         }
-        log = self.store.data.setdefault('eventLog', [])
+        log = state.setdefault('eventLog', [])
         log.insert(0, evt)
-        self.store.data['eventLog'] = log[:EVENT_LOG_LIMIT]
+        state['eventLog'] = log[:EVENT_LOG_LIMIT]
         return evt
 
-    def sync_door_timers(self) -> dict[str, Any]:
-        lock = self.store.data['doorLock']
+    def enqueue_hardware_command(
+        self,
+        command_type: str,
+        payload: dict[str, Any],
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        state = self._workspace(user_id)
+        queue = state.setdefault('queuedCommands', [])
+        cmd = {
+            'id': f'cmd-{int(time.time() * 1000)}-{secrets.token_hex(2)}',
+            'type': command_type,
+            'createdAt': now_iso(),
+            **payload,
+        }
+        queue.append(cmd)
+        if len(queue) > COMMAND_QUEUE_LIMIT:
+            state['queuedCommands'] = queue[-COMMAND_QUEUE_LIMIT:]
+        return cmd
+
+    def get_queued_commands(self, user_id: str | None = None) -> list[dict[str, Any]]:
+        state = self._workspace(user_id)
+        return list(state.get('queuedCommands', []))
+
+    def ack_queued_commands(self, command_ids: list[str], user_id: str | None = None) -> int:
+        state = self._workspace(user_id)
+        queue = state.get('queuedCommands', [])
+        id_set = set(command_ids)
+        remaining = [c for c in queue if c.get('id') not in id_set]
+        removed_count = len(queue) - len(remaining)
+        state['queuedCommands'] = remaining
+        self.store.save()
+        return removed_count
+
+    def sync_door_timers(self, user_id: str | None = None) -> dict[str, Any]:
+        state = self._workspace(user_id)
+        lock = state['doorLock']
         now_ts = time.time()
         changed = False
 
@@ -73,34 +123,38 @@ class IotService:
             self.store.save()
         return lock
 
-    async def register_client(self, ws: WebSocket) -> None:
+    async def register_client(self, ws: WebSocket, user_id: str | None = None) -> None:
         await ws.accept()
-        self.ws_clients.add(ws)
+        key = self._workspace_key(user_id)
+        self.ws_clients[ws] = key
         await ws.send_json({
             'event': 'snapshot',
-            'data': self.get_public_snapshot(),
+            'data': self.get_public_snapshot(user_id=key),
             'timestamp': now_iso(),
         })
 
     def unregister_client(self, ws: WebSocket) -> None:
-        self.ws_clients.discard(ws)
+        self.ws_clients.pop(ws, None)
 
-    async def broadcast(self, event: str, data: Any) -> None:
+    async def broadcast(self, event: str, data: Any, user_id: str | None = None) -> None:
         if not self.ws_clients:
             return
+        target_key = self._workspace_key(user_id)
         message = {'event': event, 'data': data, 'timestamp': now_iso()}
         dead: list[WebSocket] = []
-        for ws in list(self.ws_clients):
+        for ws, client_key in list(self.ws_clients.items()):
+            if client_key != target_key:
+                continue
             try:
                 await ws.send_json(message)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.ws_clients.discard(ws)
+            self.ws_clients.pop(ws, None)
 
-    def get_public_snapshot(self) -> dict[str, Any]:
-        self.sync_door_timers()
-        state = self.store.data
+    def get_public_snapshot(self, user_id: str | None = None) -> dict[str, Any]:
+        self.sync_door_timers(user_id)
+        state = self._workspace(user_id)
         safe_lock = {k: v for k, v in state['doorLock'].items() if k != 'pinHash'}
         return {
             'devices': state['devices'],
@@ -114,8 +168,8 @@ class IotService:
             'automationRules': state.get('automationRules', []),
         }
 
-    def _append_history(self, sensors: dict[str, Any]) -> None:
-        state = self.store.data
+    def _append_history(self, sensors: dict[str, Any], user_id: str | None = None) -> None:
+        state = self._workspace(user_id)
         active_watts = sum(d['powerWatts'] for d in state['devices'] if d.get('isOn'))
         state['telemetryHistory'].append({
             'timestamp': sensors['updatedAt'],
@@ -129,9 +183,10 @@ class IotService:
             state['telemetryHistory'] = state['telemetryHistory'][-24:]
 
     async def tick_simulator(self) -> None:
+        # Only tick the demo root workspace; clean user workspaces never receive mock data.
         if not self.simulator_enabled:
             return
-        self.sync_door_timers()
+        self.sync_door_timers('user-demo-1')
         state = self.store.data
         current = state['sensors']
         now = now_iso()
@@ -172,9 +227,13 @@ class IotService:
             }
 
         state['sensors'] = next_sensors
-        self._append_history(next_sensors)
+        self._append_history(next_sensors, user_id='user-demo-1')
         self.store.save()
-        await self.broadcast('telemetry', {'sensors': next_sensors, 'history': state['telemetryHistory']})
+        await self.broadcast(
+            'telemetry',
+            {'sensors': next_sensors, 'history': state['telemetryHistory']},
+            user_id='user-demo-1',
+        )
 
     async def ingest_telemetry(
         self,
@@ -187,8 +246,13 @@ class IotService:
         sensor_fault_detail: str | None = None,
         warmup_remaining_sec: int | None = None,
         uart_line: str | None = None,
+        light1: bool | None = None,
+        light2: bool | None = None,
+        door_locked: bool | None = None,
+        user_id: str | None = None,
     ) -> dict[str, Any]:
-        state = self.store.data
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         prev = state['sensors']
         now = now_iso()
 
@@ -204,20 +268,49 @@ class IotService:
                         smoke_level = int(float(parts[3]))
                     except ValueError:
                         pass
+            elif line.startswith('STATE:'):
+                parts = line[6:].split(',')
+                if len(parts) >= 4:
+                    light1 = parts[0].strip() == '1'
+                    light2 = parts[1].strip() == '1'
+                    door_locked = parts[2].strip() != '1'
             elif line.startswith('EVT:'):
                 parts = line[4:].split(',')
                 if len(parts) >= 2:
                     evt_code = parts[1].strip().upper()
                     evt_src = parts[2].strip().upper() if len(parts) >= 3 else 'SYSTEM'
-                    self.append_event(evt_code, evt_src, f'STM32 sự kiện {evt_code} ({evt_src})')
+                    self.append_event(
+                        evt_code,
+                        evt_src,
+                        f'Sự kiện phần cứng {evt_code} ({evt_src})',
+                        user_id=target_key,
+                    )
                     if evt_code == 'FAULT':
                         sensor_fault = True
                         sensor_fault_detail = sensor_fault_detail or 'Mất tín hiệu cảm biến'
 
+        if light1 is not None or light2 is not None:
+            for dev in state.get('devices', []):
+                ch = dev.get('relayChannel')
+                if ch == 1 and light1 is not None:
+                    dev['isOn'] = bool(light1)
+                    dev['updatedAt'] = now
+                elif ch == 2 and light2 is not None:
+                    dev['isOn'] = bool(light2)
+                    dev['updatedAt'] = now
+
+        if door_locked is not None:
+            lock = state['doorLock']
+            lock['isLocked'] = bool(door_locked)
+            lock['doorState'] = 'IDLE' if door_locked else 'OPEN'
+            lock['lastChangedAt'] = now
+            lock['lastSource'] = 'HARDWARE'
+            lock['lastActionBy'] = 'Phần cứng'
+
         next_temp = round(temperature, 1) if temperature is not None else prev['temperature']
         next_hum = round(humidity, 1) if humidity is not None else prev['humidity']
         next_smoke = round(smoke_level) if smoke_level is not None else prev['smokeLevel']
-        next_gas = round(gas_level) if gas_level is not None else prev.get('gasLevel', 18)
+        next_gas = round(gas_level) if gas_level is not None else prev.get('gasLevel', 0)
         next_fault = sensor_fault if sensor_fault is not None else prev.get('sensorFault', False)
         next_fault_detail = sensor_fault_detail if sensor_fault_detail is not None else prev.get('sensorFaultDetail', '')
         next_warmup = (
@@ -294,7 +387,7 @@ class IotService:
                 desired = action == 'turn_on_device'
                 target_dev = next((d for d in state['devices'] if d['id'] == rule['targetDeviceId']), None)
                 if target_dev and target_dev.get('isOn') != desired:
-                    await self.update_device(target_dev['id'], is_on=desired)
+                    await self.update_device(target_dev['id'], is_on=desired, user_id=target_key)
 
         final_fire_active = bool(prev.get('fireAlertActive') or is_alarm)
         if final_fire_active and prev.get('alarmState') in ('ALARM_FIRE', 'ALARM_GAS') and not is_alarm:
@@ -302,7 +395,6 @@ class IotService:
         elif not final_fire_active and not is_warn and not next_fault:
             alarm_type = 'SAFE'
 
-        # Mở cửa thoát hiểm: ALARM_FIRE + high smoke + temp >= 45°C -> once per incident
         fire_escape_done = bool(prev.get('fireEscapeTriggered', False))
         if (
             (alarm_type == 'ALARM_FIRE' or is_alarm)
@@ -311,14 +403,18 @@ class IotService:
             and not fire_escape_done
         ):
             fire_escape_done = True
-            self.trigger_door_pulse(source='FIRE', reason='Tự động mở cửa thoát hiểm (cháy + khói cao + nhiệt ≥ 45°C)')
+            self.trigger_door_pulse(
+                source='FIRE',
+                reason='Tự động mở cửa thoát hiểm (cháy + khói cao + nhiệt ≥ 45°C)',
+                user_id=target_key,
+            )
 
         next_sensors = {
             'temperature': next_temp,
             'humidity': next_hum,
             'gasLevel': next_gas,
             'smokeLevel': next_smoke,
-            'flameDetected': False,
+            'flameDetected': bool(flame_detected) if flame_detected is not None else False,
             'alarmState': alarm_type,
             'fireAlertActive': final_fire_active,
             'buzzerMuted': bool(prev.get('buzzerMuted', False)) if final_fire_active else False,
@@ -331,7 +427,7 @@ class IotService:
             'updatedAt': now,
         }
         state['sensors'] = next_sensors
-        self._append_history(next_sensors)
+        self._append_history(next_sensors, user_id=target_key)
 
         triggered_alert = None
         if is_alarm and not prev.get('fireAlertActive'):
@@ -341,20 +437,37 @@ class IotService:
                 fire_reason,
                 send_sms=send_sms_flag,
                 send_email=send_email_flag,
+                user_id=target_key,
             )
             self.append_event(
                 'GAS' if alarm_type == 'ALARM_GAS' else 'FIRE',
                 'SYSTEM',
                 fire_reason,
+                user_id=target_key,
             )
         else:
             self.store.save()
 
-        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
-        return {'sensors': state['sensors'], 'triggeredAlert': triggered_alert}
+        await self.broadcast(
+            'telemetry',
+            {'sensors': state['sensors'], 'history': state['telemetryHistory']},
+            user_id=target_key,
+        )
+        return {
+            'sensors': state['sensors'],
+            'triggeredAlert': triggered_alert,
+            'targetUserId': target_key,
+            'pendingCommands': self.get_queued_commands(user_id=target_key),
+        }
 
-    def trigger_door_pulse(self, source: str = 'APP', reason: str = '') -> dict[str, Any]:
-        lock = self.sync_door_timers()
+    def trigger_door_pulse(
+        self,
+        source: str = 'APP',
+        reason: str = '',
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        lock = self.sync_door_timers(target_key)
         now_ts = time.time()
         pulse_sec = int(lock.get('pulseSeconds', 3))
         lock['isLocked'] = False
@@ -364,12 +477,23 @@ class IotService:
         lock['lastChangedAt'] = now_iso()
         lock['lastSource'] = source
         lock['lastActionBy'] = reason or source
-        self.append_event('OPEN', source, f'Mở cửa chính ({pulse_sec}s) • Nguồn: {source}')
+        self.append_event('OPEN', source, f'Mở cửa chính ({pulse_sec}s) • Nguồn: {source}', user_id=target_key)
+        self.enqueue_hardware_command(
+            'DOOR',
+            {'isLocked': False, 'pulseSeconds': pulse_sec, 'source': source, 'uartLine': f'CMD:{int(now_ts)},UNLOCK'},
+            user_id=target_key,
+        )
         self.store.save()
         return lock
 
-    async def simulate_fire_alert(self, reason: str | None = None, mode: str = 'fire') -> dict[str, Any]:
-        state = self.store.data
+    async def simulate_fire_alert(
+        self,
+        reason: str | None = None,
+        mode: str = 'fire',
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         now = now_iso()
         prev = state['sensors']
 
@@ -383,9 +507,13 @@ class IotService:
                 'source': 'simulator',
                 'updatedAt': now,
             }
-            self.append_event('FAULT', 'SYSTEM', state['sensors']['sensorFaultDetail'])
+            self.append_event('FAULT', 'SYSTEM', state['sensors']['sensorFaultDetail'], user_id=target_key)
             self.store.save()
-            await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+            await self.broadcast(
+                'telemetry',
+                {'sensors': state['sensors'], 'history': state['telemetryHistory']},
+                user_id=target_key,
+            )
             return {
                 'id': f'alert-{int(time.time() * 1000)}',
                 'type': 'fire',
@@ -419,7 +547,7 @@ class IotService:
             'source': 'simulator',
             'updatedAt': now,
         }
-        self._append_history(state['sensors'])
+        self._append_history(state['sensors'], user_id=target_key)
         default_msg = (
             'Báo động GAS: Nồng độ khí gas vượt ngưỡng nguy hiểm'
             if is_gas
@@ -428,18 +556,29 @@ class IotService:
         alert = await self._create_and_dispatch_fire_alert(
             'manual_test',
             reason or default_msg,
+            user_id=target_key,
         )
-        self.append_event('GAS' if is_gas else 'FIRE', 'APP', reason or default_msg)
-        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+        self.append_event('GAS' if is_gas else 'FIRE', 'APP', reason or default_msg, user_id=target_key)
+        await self.broadcast(
+            'telemetry',
+            {'sensors': state['sensors'], 'history': state['telemetryHistory']},
+            user_id=target_key,
+        )
         return alert
 
-    async def mute_buzzer(self) -> dict[str, Any]:
-        state = self.store.data
+    async def mute_buzzer(self, user_id: str | None = None) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         sensors = state['sensors']
         sensors['buzzerMuted'] = True
-        self.append_event('MUTE', 'APP', 'Tắt còi cảnh báo từ ứng dụng (vẫn giữ trạng thái báo động)')
+        self.append_event('MUTE', 'APP', 'Tắt còi cảnh báo từ ứng dụng (vẫn giữ trạng thái báo động)', user_id=target_key)
+        self.enqueue_hardware_command('MUTE', {'uartLine': 'CMD:0,MUTE'}, user_id=target_key)
         self.store.save()
-        await self.broadcast('telemetry', {'sensors': sensors, 'history': state['telemetryHistory']})
+        await self.broadcast(
+            'telemetry',
+            {'sensors': sensors, 'history': state['telemetryHistory']},
+            user_id=target_key,
+        )
         return {'sensors': sensors}
 
     async def _create_and_dispatch_fire_alert(
@@ -449,16 +588,23 @@ class IotService:
         send_sms: bool = True,
         send_email: bool = True,
         status: str = 'ALERT',
+        user_id: str | None = None,
     ) -> dict[str, Any]:
-        state = self.store.data
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         now = now_iso()
+
+        target_users = [
+            u for u in self.store.data['users']
+            if (u['id'] == target_key) or (target_key == 'user-demo-1' and u.get('dataMode') != 'clean')
+        ]
         filtered_users = [
             {
                 **u,
                 'smsEnabled': bool(u.get('smsEnabled')) and send_sms,
                 'emailEnabled': bool(u.get('emailEnabled')) and send_email,
             }
-            for u in state['users']
+            for u in target_users
         ]
         receipts = await dispatch_fire_notifications(
             filtered_users,
@@ -489,18 +635,21 @@ class IotService:
         state['alerts'].insert(0, alert)
         state['alerts'] = state['alerts'][:50]
         self.store.save()
-        await self.broadcast('fire_alert', alert)
+        await self.broadcast('fire_alert', alert, user_id=target_key)
         return alert
 
-    async def resolve_fire_alert(self) -> dict[str, Any]:
-        state = self.store.data
+    async def resolve_fire_alert(self, user_id: str | None = None) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        is_clean = target_key != 'user-demo-1'
         now = now_iso()
         was_alarm = bool(state['sensors'].get('fireAlertActive'))
+        prev = state['sensors']
         state['sensors'] = {
-            'temperature': 27.5,
-            'humidity': 58.0,
-            'gasLevel': 18,
-            'smokeLevel': 14,
+            'temperature': prev['temperature'] if is_clean else 27.5,
+            'humidity': prev['humidity'] if is_clean else 58.0,
+            'gasLevel': prev.get('gasLevel', 0) if is_clean else 18,
+            'smokeLevel': prev['smokeLevel'] if is_clean else 14,
             'flameDetected': False,
             'alarmState': 'SAFE',
             'fireAlertActive': False,
@@ -509,8 +658,8 @@ class IotService:
             'sensorFaultDetail': '',
             'warmupRemainingSec': 0,
             'fireEscapeTriggered': False,
-            'lastHardwareSeenAt': now,
-            'source': 'simulator',
+            'lastHardwareSeenAt': prev.get('lastHardwareSeenAt') if is_clean else now,
+            'source': 'hardware' if is_clean else 'simulator',
             'updatedAt': now,
         }
         for alert in state['alerts']:
@@ -523,13 +672,23 @@ class IotService:
                 'safe',
                 'Hệ thống trở về an toàn dưới ngưỡng cảnh báo.',
                 status='SAFE',
+                user_id=target_key,
             )
-            self.append_event('SAFE', 'SYSTEM', 'Hệ thống trở về trạng thái AN TOÀN')
+            self.append_event('SAFE', 'SYSTEM', 'Hệ thống trở về trạng thái AN TOÀN', user_id=target_key)
 
-        self._append_history(state['sensors'])
+        if not is_clean:
+            self._append_history(state['sensors'], user_id=target_key)
         self.store.save()
-        await self.broadcast('fire_resolved', {'sensors': state['sensors'], 'alerts': state['alerts'], 'eventLog': state.get('eventLog', [])})
-        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+        await self.broadcast(
+            'fire_resolved',
+            {'sensors': state['sensors'], 'alerts': state['alerts'], 'eventLog': state.get('eventLog', [])},
+            user_id=target_key,
+        )
+        await self.broadcast(
+            'telemetry',
+            {'sensors': state['sensors'], 'history': state['telemetryHistory']},
+            user_id=target_key,
+        )
         return {'sensors': state['sensors'], 'alerts': state['alerts'], 'eventLog': state.get('eventLog', [])}
 
     async def update_device(
@@ -543,8 +702,10 @@ class IotService:
         gpio_pin: str | None = None,
         power_watts: int | None = None,
         auto_rule: dict[str, Any] | None = None,
+        user_id: str | None = None,
     ) -> dict[str, Any] | None:
-        state = self.store.data
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         device = next((d for d in state['devices'] if d['id'] == device_id), None)
         if not device:
             return None
@@ -578,9 +739,22 @@ class IotService:
                 device['level'] = min(100, max(0, int(level)))
         device['updatedAt'] = now_iso()
 
+        if is_on is not None or level is not None:
+            self.enqueue_hardware_command(
+                'DEVICE',
+                {
+                    'deviceId': device['id'],
+                    'pin': device.get('gpioPin'),
+                    'relayChannel': device.get('relayChannel'),
+                    'isOn': device['isOn'],
+                    'level': device.get('level'),
+                },
+                user_id=target_key,
+            )
+
         self.store.save()
         await self._forward_device_to_esp8266(device)
-        await self.broadcast('device_updated', device)
+        await self.broadcast('device_updated', device, user_id=target_key)
         return device
 
     async def create_device(
@@ -590,7 +764,10 @@ class IotService:
         device_type: str,
         gpio_pin: str | None = None,
         power_watts: int | None = None,
+        user_id: str | None = None,
     ) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         default_watts = {
             'light': 15,
             'ac': 950,
@@ -605,12 +782,14 @@ class IotService:
             'speaker': 50,
         }
         now = now_iso()
+        next_ch = len(state['devices']) + 1
         new_device: dict[str, Any] = {
             'id': f'dev-{int(time.time() * 1000)}',
             'name': name.strip(),
             'room': room,
             'type': device_type,
             'gpioPin': gpio_pin.strip() if gpio_pin and gpio_pin.strip() else None,
+            'relayChannel': next_ch,
             'isOn': False,
             'powerWatts': power_watts if power_watts is not None else default_watts.get(device_type, 50),
             'todayKwh': 0.0,
@@ -619,24 +798,28 @@ class IotService:
         if device_type in default_levels:
             new_device['level'] = default_levels[device_type]
 
-        self.store.data['devices'].append(new_device)
+        state['devices'].append(new_device)
         self.store.save()
-        await self.broadcast('device_added', new_device)
+        await self.broadcast('device_added', new_device, user_id=target_key)
         return new_device
 
-    async def delete_device(self, device_id: str) -> bool:
-        devices = self.store.data['devices']
+    async def delete_device(self, device_id: str, user_id: str | None = None) -> bool:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        devices = state['devices']
         next_devices = [d for d in devices if d['id'] != device_id]
         if len(next_devices) == len(devices):
             return False
-        self.store.data['devices'] = next_devices
+        state['devices'] = next_devices
         self.store.save()
-        await self.broadcast('device_deleted', {'id': device_id})
+        await self.broadcast('device_deleted', {'id': device_id}, user_id=target_key)
         return True
 
     # --- Dashboard Hardware, Widgets & Automation Rules ---
-    async def update_hardware(self, patch: dict[str, Any]) -> dict[str, Any]:
-        hw = self.store.data.setdefault('hardware', {})
+    async def update_hardware(self, patch: dict[str, Any], user_id: str | None = None) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        hw = state.setdefault('hardware', {})
         if patch.get('deviceName'):
             hw['deviceName'] = str(patch['deviceName']).strip()
         if patch.get('boardType'):
@@ -652,17 +835,20 @@ class IotService:
         elif patch.get('authToken'):
             hw['authToken'] = str(patch['authToken']).strip()
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return hw
 
-    def get_dashboard_config(self) -> dict[str, Any]:
+    def get_dashboard_config(self, user_id: str | None = None) -> dict[str, Any]:
+        state = self._workspace(user_id)
         return {
-            'hardware': self.store.data.get('hardware', {}),
-            'widgets': self.store.data.get('widgets', []),
-            'automationRules': self.store.data.get('automationRules', []),
+            'hardware': state.get('hardware', {}),
+            'widgets': state.get('widgets', []),
+            'automationRules': state.get('automationRules', []),
         }
 
-    async def create_widget(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def create_widget(self, payload: dict[str, Any], user_id: str | None = None) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         widget = {
             'id': f'w-{int(time.time() * 1000)}',
             'title': str(payload['title']).strip(),
@@ -675,13 +861,20 @@ class IotService:
             'accentColor': payload.get('accentColor') or '#0BB5AD',
             'size': payload.get('size', 'half'),
         }
-        self.store.data.setdefault('widgets', []).append(widget)
+        state.setdefault('widgets', []).append(widget)
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return widget
 
-    async def update_widget(self, widget_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        widgets = self.store.data.setdefault('widgets', [])
+    async def update_widget(
+        self,
+        widget_id: str,
+        patch: dict[str, Any],
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        widgets = state.setdefault('widgets', [])
         widget = next((w for w in widgets if w['id'] == widget_id), None)
         if not widget:
             return None
@@ -689,21 +882,30 @@ class IotService:
             if val is not None:
                 widget[key] = str(val).strip().upper() if key == 'pin' else val
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return widget
 
-    async def delete_widget(self, widget_id: str) -> bool:
-        widgets = self.store.data.setdefault('widgets', [])
+    async def delete_widget(self, widget_id: str, user_id: str | None = None) -> bool:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        widgets = state.setdefault('widgets', [])
         next_widgets = [w for w in widgets if w['id'] != widget_id]
         if len(next_widgets) == len(widgets):
             return False
-        self.store.data['widgets'] = next_widgets
+        state['widgets'] = next_widgets
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return True
 
-    async def move_widget(self, widget_id: str, direction: str) -> list[dict[str, Any]] | None:
-        widgets = self.store.data.setdefault('widgets', [])
+    async def move_widget(
+        self,
+        widget_id: str,
+        direction: str,
+        user_id: str | None = None,
+    ) -> list[dict[str, Any]] | None:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        widgets = state.setdefault('widgets', [])
         idx = next((i for i, w in enumerate(widgets) if w['id'] == widget_id), None)
         if idx is None:
             return None
@@ -711,10 +913,12 @@ class IotService:
         if 0 <= target_idx < len(widgets):
             widgets[idx], widgets[target_idx] = widgets[target_idx], widgets[idx]
             self.store.save()
-            await self.broadcast('dashboard_updated', self.get_dashboard_config())
+            await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return widgets
 
-    async def create_rule(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def create_rule(self, payload: dict[str, Any], user_id: str | None = None) -> dict[str, Any]:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
         rule = {
             'id': f'rule-{int(time.time() * 1000)}',
             'name': str(payload['name']).strip(),
@@ -727,13 +931,20 @@ class IotService:
             'sendEmail': bool(payload.get('sendEmail', True)),
             'enabled': bool(payload.get('enabled', True)),
         }
-        self.store.data.setdefault('automationRules', []).append(rule)
+        state.setdefault('automationRules', []).append(rule)
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return rule
 
-    async def update_rule(self, rule_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        rules = self.store.data.setdefault('automationRules', [])
+    async def update_rule(
+        self,
+        rule_id: str,
+        patch: dict[str, Any],
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        rules = state.setdefault('automationRules', [])
         rule = next((r for r in rules if r['id'] == rule_id), None)
         if not rule:
             return None
@@ -741,17 +952,19 @@ class IotService:
             if val is not None:
                 rule[key] = val
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return rule
 
-    async def delete_rule(self, rule_id: str) -> bool:
-        rules = self.store.data.setdefault('automationRules', [])
+    async def delete_rule(self, rule_id: str, user_id: str | None = None) -> bool:
+        target_key = self._workspace_key(user_id)
+        state = self._workspace(target_key)
+        rules = state.setdefault('automationRules', [])
         next_rules = [r for r in rules if r['id'] != rule_id]
         if len(next_rules) == len(rules):
             return False
-        self.store.data['automationRules'] = next_rules
+        state['automationRules'] = next_rules
         self.store.save()
-        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        await self.broadcast('dashboard_updated', self.get_dashboard_config(user_id=target_key), user_id=target_key)
         return True
 
     async def _forward_device_to_esp8266(self, device: dict[str, Any]) -> None:
@@ -770,5 +983,4 @@ class IotService:
                     },
                 )
         except Exception:
-            # Do not fail API response if local ESP8266 board is offline
             pass
