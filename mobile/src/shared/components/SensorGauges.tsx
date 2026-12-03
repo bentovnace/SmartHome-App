@@ -2,10 +2,11 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, {
   Circle,
-  Defs,
-  LinearGradient as SvgLinearGradient,
+  G,
+  Line,
   Path,
-  Stop,
+  Rect,
+  Text as SvgText,
 } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/src/hooks/useColors';
@@ -21,126 +22,12 @@ function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
 function describeArc(cx: number, cy: number, r: number, startDeg: number, endDeg: number) {
   const start = polarToCartesian(cx, cy, r, startDeg);
   const end = polarToCartesian(cx, cy, r, endDeg);
-  const sweep = endDeg - startDeg;
-  const largeArc = Math.abs(sweep) > 180 ? 1 : 0;
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
 /**
- * Clean Weather-Style Environment Summary Card (inspired by modern SmartHome UI)
- */
-export function EnvironmentSummaryCard({
-  temperature,
-  humidity,
-  smokeLevel,
-  gasLevel,
-  fireAlertActive,
-}: {
-  temperature: number;
-  humidity: number;
-  smokeLevel: number;
-  gasLevel: number;
-  fireAlertActive?: boolean;
-}) {
-  const colors = useColors();
-  const statusLabel = fireAlertActive
-    ? 'Cảnh báo cháy!'
-    : temperature >= 45
-      ? 'Nhiệt cao'
-      : temperature >= 22
-        ? 'Thoải mái'
-        : 'Mát mẻ';
-
-  return (
-    <View
-      style={[
-        styles.bentoCard,
-        styles.envCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: fireAlertActive ? colors.error : colors.border,
-        },
-      ]}
-    >
-      <View style={styles.envTopRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.envCaption, { color: colors.textMuted }]}>
-            Không khí & Môi trường trong nhà
-          </Text>
-          <View style={styles.envTempRow}>
-            <Text
-              style={[
-                styles.envTempHero,
-                { color: fireAlertActive ? colors.error : colors.textDark },
-              ]}
-              numberOfLines={1}
-            >
-              {temperature.toFixed(1)}°C
-            </Text>
-            <Text
-              style={[
-                styles.envStatusText,
-                { color: fireAlertActive ? colors.error : colors.textMuted },
-              ]}
-              numberOfLines={1}
-            >
-              {statusLabel}
-            </Text>
-          </View>
-        </View>
-
-        <View
-          style={[
-            styles.envIconCircle,
-            { backgroundColor: fireAlertActive ? colors.errorBg : colors.primaryLight },
-          ]}
-        >
-          <Ionicons
-            name={fireAlertActive ? 'flame' : 'partly-sunny'}
-            size={28}
-            color={fireAlertActive ? colors.error : colors.primary}
-          />
-        </View>
-      </View>
-
-      <View style={[styles.envDivider, { backgroundColor: colors.border }]} />
-
-      <View style={styles.envMetricsRow}>
-        <View style={styles.envMetricCol}>
-          <Text style={[styles.envMetricLabel, { color: colors.textMuted }]}>Độ ẩm</Text>
-          <Text style={[styles.envMetricVal, { color: colors.textDark }]}>
-            {humidity.toFixed(1)} %
-          </Text>
-        </View>
-        <View style={styles.envMetricCol}>
-          <Text style={[styles.envMetricLabel, { color: colors.textMuted }]}>Khói</Text>
-          <Text
-            style={[
-              styles.envMetricVal,
-              { color: smokeLevel >= 200 ? colors.error : colors.textDark },
-            ]}
-          >
-            {smokeLevel} ppm
-          </Text>
-        </View>
-        <View style={styles.envMetricCol}>
-          <Text style={[styles.envMetricLabel, { color: colors.textMuted }]}>Khí Gas</Text>
-          <Text
-            style={[
-              styles.envMetricVal,
-              { color: gasLevel >= 200 ? colors.error : colors.textDark },
-            ]}
-          >
-            {gasLevel} ppm
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/**
- * Circular Smart Ring Temperature Card (symmetric mobile layout, zero text wrapping)
+ * Semi-Circular Temperature Instrument Dial (matches Humidity & Smoke/Gas arc style cleanly)
  */
 export function ThermometerGauge({
   temperature,
@@ -152,151 +39,111 @@ export function ThermometerGauge({
   compact?: boolean;
 }) {
   const colors = useColors();
-  const minT = 0;
+  const minT = -10;
   const maxT = 70;
   const clamped = Math.max(minT, Math.min(maxT, temperature));
-  const ratio = (clamped - minT) / (maxT - minT);
+  const needleAngle = 180 + ((clamped - minT) / (maxT - minT)) * 180;
 
-  const size = compact ? 122 : 148;
-  const cx = size / 2;
-  const cy = size / 2;
-  const ringR = compact ? 42 : 52;
-  const startDeg = 135;
-  const sweepDeg = 270;
-  const activeEndDeg = startDeg + Math.max(0.04, ratio) * sweepDeg;
-  const thumb = polarToCartesian(cx, cy, ringR, activeEndDeg);
+  const cx = 86;
+  const cy = 84;
+  const r = 52;
+  const tip = polarToCartesian(cx, cy, r - 8, needleAngle);
+  const baseLeft = polarToCartesian(cx, cy, 4.5, needleAngle - 90);
+  const baseRight = polarToCartesian(cx, cy, 4.5, needleAngle + 90);
 
-  const ringColor =
+  const statusMeta =
     fireAlertActive || temperature >= 57
-      ? '#EF4444'
+      ? { label: 'Báo cháy!', color: '#EF4444', tint: '#FEE2E2' }
       : temperature >= 45
-        ? '#F59E0B'
-        : '#0BB5AD';
-  const statusLabel =
-    fireAlertActive || temperature >= 57
-      ? 'Báo cháy!'
-      : temperature >= 45
-        ? 'Cảnh báo'
+        ? { label: 'Cảnh báo', color: '#D97706', tint: '#FEF3C7' }
         : temperature >= 22
-          ? 'Thoải mái'
-          : 'Mát mẻ';
+          ? { label: 'Thoải mái', color: '#0BB5AD', tint: '#E7F8F7' }
+          : { label: 'Mát mẻ', color: '#0284C7', tint: '#E0F2FE' };
 
   return (
     <View
       style={[
         styles.bentoCard,
         compact && styles.bentoHalf,
-        { backgroundColor: colors.surface, borderColor: colors.border },
+        {
+          backgroundColor: colors.surface,
+          borderColor: fireAlertActive ? colors.error : colors.border,
+        },
       ]}
     >
       <View style={styles.cardHeader}>
-        <View style={[styles.badgeIcon, { backgroundColor: colors.primaryLight }]}>
-          <Ionicons name="thermometer-outline" size={15} color={colors.primary} />
+        <View style={[styles.badgeIcon, { backgroundColor: '#FEF3C7' }]}>
+          <Ionicons name="thermometer-outline" size={15} color="#D97706" />
         </View>
         <Text style={[styles.cardTitle, { color: colors.textDark }]} numberOfLines={1}>
           Nhiệt độ
         </Text>
       </View>
 
-      <View style={styles.ringWrap}>
-        <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-          <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-            <Defs>
-              <SvgLinearGradient id="tempRingGrad" x1="0" y1="1" x2="1" y2="0">
-                <Stop offset="0" stopColor={ringColor} stopOpacity="0.45" />
-                <Stop offset="1" stopColor={ringColor} />
-              </SvgLinearGradient>
-            </Defs>
+      <View style={styles.dialCenterWrap}>
+        <Svg width={compact ? 148 : 172} height={compact ? 92 : 102} viewBox="0 0 172 100">
+          <SvgText x="22" y="16" fontSize="9.5" fontWeight="700" fill="#0284C7" textAnchor="middle">
+            Mát
+          </SvgText>
+          <SvgText x="86" y="12" fontSize="9.5" fontWeight="800" fill="#0BB5AD" textAnchor="middle">
+            Thoải mái
+          </SvgText>
+          <SvgText x="150" y="16" fontSize="9.5" fontWeight="700" fill="#EF4444" textAnchor="middle">
+            Nóng
+          </SvgText>
 
-            {/* Dotted outer dial ticks */}
-            {Array.from({ length: 13 }, (_, idx) => {
-              const ang = startDeg + (idx / 12) * sweepDeg;
-              const dotPos = polarToCartesian(cx, cy, ringR + 10, ang);
-              return (
-                <Circle
-                  key={idx}
-                  cx={dotPos.x}
-                  cy={dotPos.y}
-                  r={idx % 6 === 0 ? 1.8 : 1.2}
-                  fill={ang <= activeEndDeg ? ringColor : colors.border}
-                />
-              );
-            })}
+          {/* Cool -> Comfort -> Fire risk arc bands */}
+          <Path d={describeArc(cx, cy, r, 180, 240)} stroke="#7DD3FC" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 240, 305)} stroke="#72D6CE" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 305, 336)} stroke="#FCD34D" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 336, 360)} stroke="#FCA5A5" strokeWidth="13" fill="none" />
 
-            {/* Soft tinted center disc */}
-            <Circle
-              cx={cx}
-              cy={cy}
-              r={ringR - 6}
-              fill={fireAlertActive ? '#FEE2E2' : '#E7F8F7'}
-            />
+          {[0, 20, 45, 60].map((val) => {
+            const ang = 180 + ((val - minT) / (maxT - minT)) * 180;
+            const p1 = polarToCartesian(cx, cy, r - 7, ang);
+            const p2 = polarToCartesian(cx, cy, r - 11, ang);
+            const lbl = polarToCartesian(cx, cy, r - 19, ang);
+            return (
+              <G key={val}>
+                <Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={colors.textMuted} strokeWidth="1" />
+                <SvgText
+                  x={lbl.x}
+                  y={lbl.y + 3}
+                  fontSize="8"
+                  fontWeight="700"
+                  fill={val >= 45 ? '#D97706' : colors.textMuted}
+                  textAnchor="middle"
+                >
+                  {val}°
+                </SvgText>
+              </G>
+            );
+          })}
 
-            {/* Background arc */}
-            <Path
-              d={describeArc(cx, cy, ringR, startDeg, startDeg + sweepDeg)}
-              stroke={colors.surfaceAlt}
-              strokeWidth={compact ? 8 : 10}
-              strokeLinecap="round"
-              fill="none"
-            />
+          <Path
+            d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
+            fill={colors.navy}
+          />
+          <Circle cx={cx} cy={cy} r="6.5" fill={colors.navy} />
+          <Circle cx={cx} cy={cy} r="2.6" fill="#FFFFFF" />
+        </Svg>
 
-            {/* Active arc */}
-            <Path
-              d={describeArc(cx, cy, ringR, startDeg, activeEndDeg)}
-              stroke="url(#tempRingGrad)"
-              strokeWidth={compact ? 8 : 10}
-              strokeLinecap="round"
-              fill="none"
-            />
-
-            {/* Indicator knob */}
-            <Circle
-              cx={thumb.x}
-              cy={thumb.y}
-              r={compact ? 6.5 : 7.5}
-              fill="#FFFFFF"
-              stroke={ringColor}
-              strokeWidth={3}
-            />
-          </Svg>
-
-          <View style={styles.ringCenterOverlay} pointerEvents="none">
-            <Ionicons name="thermometer" size={compact ? 14 : 16} color={ringColor} />
-            <Text
-              style={[
-                styles.ringBigValue,
-                { fontSize: compact ? 18 : 22, color: colors.textDark },
-              ]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {temperature.toFixed(1)}°C
-            </Text>
-          </View>
-        </View>
-
-        <View
-          style={[
-            styles.statusChip,
-            { backgroundColor: fireAlertActive ? '#FEE2E2' : colors.primaryLight, marginTop: 2 },
-          ]}
-        >
+        <View style={styles.valueRow}>
+          <Ionicons name="thermometer" size={16} color={statusMeta.color} />
           <Text
-            style={[
-              styles.statusChipText,
-              { color: fireAlertActive ? '#EF4444' : colors.primary },
-            ]}
+            style={[styles.dialBigValue, { color: colors.textDark }]}
             numberOfLines={1}
+            adjustsFontSizeToFit
           >
-            {statusLabel}
+            {temperature.toFixed(1)}°C
           </Text>
         </View>
-
-        <Text
-          style={[styles.ringFootHint, { color: colors.textMuted }]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-        >
+        <View style={[styles.statusChip, { backgroundColor: statusMeta.tint, marginTop: 4 }]}>
+          <Text style={[styles.statusChipText, { color: statusMeta.color }]} numberOfLines={1}>
+            {statusMeta.label}
+          </Text>
+        </View>
+        <Text style={[styles.thresholdFoot, { color: colors.textMuted }]} numberOfLines={1}>
           Cảnh báo ≥45° • Cháy ≥57°
         </Text>
       </View>
@@ -305,7 +152,7 @@ export function ThermometerGauge({
 }
 
 /**
- * Circular Smart Ring Humidity Card (matches Temperature card cleanly)
+ * Semi-Circular Analog Hygrometer Dial (symmetric match with Temperature)
  */
 export function HumidityDialGauge({
   humidity,
@@ -316,19 +163,20 @@ export function HumidityDialGauge({
 }) {
   const colors = useColors();
   const clamped = Math.max(0, Math.min(100, humidity));
-  const ratio = clamped / 100;
+  const needleAngle = 180 + (clamped / 100) * 180;
+  const cx = 86;
+  const cy = 84;
+  const r = 52;
+  const tip = polarToCartesian(cx, cy, r - 8, needleAngle);
+  const baseLeft = polarToCartesian(cx, cy, 4.5, needleAngle - 90);
+  const baseRight = polarToCartesian(cx, cy, 4.5, needleAngle + 90);
 
-  const size = compact ? 122 : 148;
-  const cx = size / 2;
-  const cy = size / 2;
-  const ringR = compact ? 42 : 52;
-  const startDeg = 135;
-  const sweepDeg = 270;
-  const activeEndDeg = startDeg + Math.max(0.04, ratio) * sweepDeg;
-  const thumb = polarToCartesian(cx, cy, ringR, activeEndDeg);
-
-  const ringColor = clamped < 35 ? '#F59E0B' : clamped <= 70 ? '#0BB5AD' : '#0EA5E9';
-  const comfortText = clamped < 35 ? 'Khô' : clamped <= 70 ? 'Thoải mái' : 'Ẩm ướt';
+  const comfortMeta =
+    clamped < 35
+      ? { label: 'Khô', color: '#D97706', tint: '#FEF3C7' }
+      : clamped <= 70
+        ? { label: 'Thoải mái', color: '#0BB5AD', tint: '#E7F8F7' }
+        : { label: 'Ẩm ướt', color: '#0284C7', tint: '#E0F2FE' };
 
   return (
     <View
@@ -347,84 +195,68 @@ export function HumidityDialGauge({
         </Text>
       </View>
 
-      <View style={styles.ringWrap}>
-        <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-          <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-            <Defs>
-              <SvgLinearGradient id="humidRingGrad" x1="0" y1="1" x2="1" y2="0">
-                <Stop offset="0" stopColor={ringColor} stopOpacity="0.45" />
-                <Stop offset="1" stopColor={ringColor} />
-              </SvgLinearGradient>
-            </Defs>
+      <View style={styles.dialCenterWrap}>
+        <Svg width={compact ? 148 : 172} height={compact ? 92 : 102} viewBox="0 0 172 100">
+          <SvgText x="22" y="16" fontSize="9.5" fontWeight="700" fill={colors.textMuted} textAnchor="middle">
+            Khô
+          </SvgText>
+          <SvgText x="86" y="12" fontSize="9.5" fontWeight="800" fill="#0BB5AD" textAnchor="middle">
+            Thoải mái
+          </SvgText>
+          <SvgText x="150" y="16" fontSize="9.5" fontWeight="700" fill="#0284C7" textAnchor="middle">
+            Ẩm
+          </SvgText>
 
-            {Array.from({ length: 13 }, (_, idx) => {
-              const ang = startDeg + (idx / 12) * sweepDeg;
-              const dotPos = polarToCartesian(cx, cy, ringR + 10, ang);
-              return (
-                <Circle
-                  key={idx}
-                  cx={dotPos.x}
-                  cy={dotPos.y}
-                  r={idx % 6 === 0 ? 1.8 : 1.2}
-                  fill={ang <= activeEndDeg ? ringColor : colors.border}
-                />
-              );
-            })}
+          <Path d={describeArc(cx, cy, r, 180, 240)} stroke="#DFA8B4" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 240, 305)} stroke="#72D6CE" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 305, 360)} stroke="#AFC5E8" strokeWidth="13" fill="none" />
 
-            <Circle cx={cx} cy={cy} r={ringR - 6} fill="#E0F2FE" />
+          {[20, 40, 60, 80].map((val) => {
+            const ang = 180 + (val / 100) * 180;
+            const p1 = polarToCartesian(cx, cy, r - 7, ang);
+            const p2 = polarToCartesian(cx, cy, r - 11, ang);
+            const lbl = polarToCartesian(cx, cy, r - 19, ang);
+            return (
+              <G key={val}>
+                <Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={colors.textMuted} strokeWidth="1" />
+                <SvgText
+                  x={lbl.x}
+                  y={lbl.y + 3}
+                  fontSize="8"
+                  fontWeight="700"
+                  fill={colors.textMuted}
+                  textAnchor="middle"
+                >
+                  {val}
+                </SvgText>
+              </G>
+            );
+          })}
 
-            <Path
-              d={describeArc(cx, cy, ringR, startDeg, startDeg + sweepDeg)}
-              stroke={colors.surfaceAlt}
-              strokeWidth={compact ? 8 : 10}
-              strokeLinecap="round"
-              fill="none"
-            />
+          <Path
+            d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
+            fill={colors.navy}
+          />
+          <Circle cx={cx} cy={cy} r="6.5" fill={colors.navy} />
+          <Circle cx={cx} cy={cy} r="2.6" fill="#FFFFFF" />
+        </Svg>
 
-            <Path
-              d={describeArc(cx, cy, ringR, startDeg, activeEndDeg)}
-              stroke="url(#humidRingGrad)"
-              strokeWidth={compact ? 8 : 10}
-              strokeLinecap="round"
-              fill="none"
-            />
-
-            <Circle
-              cx={thumb.x}
-              cy={thumb.y}
-              r={compact ? 6.5 : 7.5}
-              fill="#FFFFFF"
-              stroke={ringColor}
-              strokeWidth={3}
-            />
-          </Svg>
-
-          <View style={styles.ringCenterOverlay} pointerEvents="none">
-            <Ionicons name="water" size={compact ? 14 : 16} color={ringColor} />
-            <Text
-              style={[
-                styles.ringBigValue,
-                { fontSize: compact ? 18 : 22, color: colors.textDark },
-              ]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {clamped.toFixed(1)}%
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.statusChip, { backgroundColor: colors.primaryLight, marginTop: 2 }]}>
-          <Text style={[styles.statusChipText, { color: colors.primary }]} numberOfLines={1}>
-            {comfortText}
+        <View style={styles.valueRow}>
+          <Ionicons name="water" size={16} color="#0284C7" />
+          <Text
+            style={[styles.dialBigValue, { color: colors.textDark }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {clamped.toFixed(1)}%
           </Text>
         </View>
-
-        <Text
-          style={[styles.ringFootHint, { color: colors.textMuted }]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-        >
+        <View style={[styles.statusChip, { backgroundColor: comfortMeta.tint, marginTop: 4 }]}>
+          <Text style={[styles.statusChipText, { color: comfortMeta.color }]} numberOfLines={1}>
+            {comfortMeta.label}
+          </Text>
+        </View>
+        <Text style={[styles.thresholdFoot, { color: colors.textMuted }]} numberOfLines={1}>
           Lý tưởng: 35% – 70%
         </Text>
       </View>
@@ -433,7 +265,7 @@ export function HumidityDialGauge({
 }
 
 /**
- * Modern Oklahome Circular Smoke & Gas Monitor Card
+ * Refined Semi-Circular Smoke & Gas Dial + 4-Tier Risk Meter
  */
 export function SmokeGasGauge({
   smokeLevel,
@@ -454,32 +286,28 @@ export function SmokeGasGauge({
 }) {
   const colors = useColors();
   const peakLevel = Math.max(smokeLevel, gasLevel);
-  const maxSmoke = 400;
-  const ratio = Math.min(1, Math.max(0.03, peakLevel / maxSmoke));
-
-  const ringSize = 124;
-  const cx = ringSize / 2;
-  const cy = ringSize / 2;
-  const ringR = 44;
-  const startDeg = 135;
-  const sweepDeg = 270;
-  const activeEndDeg = startDeg + ratio * sweepDeg;
-  const thumb = polarToCartesian(cx, cy, ringR, activeEndDeg);
+  const maxSmoke = 500;
+  const clamped = Math.max(0, Math.min(maxSmoke, peakLevel));
+  const needleAngle = 180 + (clamped / maxSmoke) * 180;
+  const cx = 100;
+  const cy = 92;
+  const r = 64;
+  const tip = polarToCartesian(cx, cy, r - 11, needleAngle);
+  const baseLeft = polarToCartesian(cx, cy, 4.8, needleAngle - 90);
+  const baseRight = polarToCartesian(cx, cy, 4.8, needleAngle + 90);
 
   const tierInfo = sensorFault
-    ? { label: 'LỖI CẢM BIẾN', color: '#D97706', tint: '#FEF3C7', levelIdx: 1 }
+    ? { label: 'LỖI CẢM BIẾN', color: '#D97706', tint: '#FEF3C7' }
     : warmupRemainingSec > 0
-      ? { label: `LÀM NÓNG ${warmupRemainingSec}s`, color: '#0284C7', tint: '#E0F2FE', levelIdx: 0 }
+      ? { label: `LÀM NÓNG ${warmupRemainingSec}s`, color: '#0284C7', tint: '#E0F2FE' }
       : fireAlertActive || peakLevel >= 200 || flameDetected || alarmState === 'ALARM_FIRE' || alarmState === 'ALARM_GAS'
-        ? { label: 'NGUY HIỂM', color: '#EF4444', tint: '#FEE2E2', levelIdx: 2 }
+        ? { label: 'NGUY HIỂM', color: '#EF4444', tint: '#FEE2E2' }
         : peakLevel >= 120 || alarmState === 'WARN'
-          ? { label: 'CẢNH BÁO', color: '#F59E0B', tint: '#FEF3C7', levelIdx: 1 }
-          : { label: 'AN TOÀN', color: '#0BB5AD', tint: '#E7F8F7', levelIdx: 0 };
+          ? { label: 'CẢNH BÁO', color: '#F59E0B', tint: '#FEF3C7' }
+          : { label: 'AN TOÀN', color: '#0BB5AD', tint: '#E7F8F7' };
 
-  const smokePct = Math.min(100, Math.round((smokeLevel / maxSmoke) * 100));
-  const gasPct = Math.min(100, Math.round((gasLevel / maxSmoke) * 100));
-  const smokeColor = smokeLevel >= 200 ? '#EF4444' : smokeLevel >= 120 ? '#F59E0B' : '#0BB5AD';
-  const gasColor = gasLevel >= 200 ? '#EF4444' : gasLevel >= 120 ? '#F59E0B' : '#0EA5E9';
+  const tierBarRatio = Math.min(1, peakLevel / 400);
+  const markerY = 128 - tierBarRatio * 116;
 
   return (
     <View
@@ -508,144 +336,99 @@ export function SmokeGasGauge({
         </View>
       </View>
 
-      <View style={styles.gasModernRow}>
-        {/* Left: Circular Peak Air Quality Ring */}
-        <View style={{ width: ringSize, height: ringSize, alignItems: 'center', justifyContent: 'center' }}>
-          <Svg width={ringSize} height={ringSize} viewBox={`0 0 ${ringSize} ${ringSize}`}>
-            <Defs>
-              <SvgLinearGradient id="smokeRingGrad" x1="0" y1="1" x2="1" y2="0">
-                <Stop offset="0" stopColor={tierInfo.color} stopOpacity="0.45" />
-                <Stop offset="1" stopColor={tierInfo.color} />
-              </SvgLinearGradient>
-            </Defs>
+      <View style={styles.gasRow}>
+        <View style={styles.gasDialCol}>
+          <Svg width={200} height={112} viewBox="0 0 200 112">
+            <Path d={describeArc(cx, cy, r, 180, 250)} stroke="#72D6CE" strokeWidth="14" fill="none" />
+            <Path d={describeArc(cx, cy, r, 250, 305)} stroke="#FCD34D" strokeWidth="14" fill="none" />
+            <Path d={describeArc(cx, cy, r, 305, 360)} stroke="#FCA5A5" strokeWidth="14" fill="none" />
 
-            {Array.from({ length: 13 }, (_, idx) => {
-              const ang = startDeg + (idx / 12) * sweepDeg;
-              const dotPos = polarToCartesian(cx, cy, ringR + 10, ang);
+            {[50, 200, 350].map((tick) => {
+              const ang = 180 + (tick / maxSmoke) * 180;
+              const p1 = polarToCartesian(cx, cy, r - 8, ang);
+              const p2 = polarToCartesian(cx, cy, r - 13, ang);
+              const lbl = polarToCartesian(cx, cy, r - 23, ang);
               return (
-                <Circle
-                  key={idx}
-                  cx={dotPos.x}
-                  cy={dotPos.y}
-                  r={idx % 6 === 0 ? 1.8 : 1.2}
-                  fill={ang <= activeEndDeg ? tierInfo.color : colors.border}
-                />
+                <G key={tick}>
+                  <Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={colors.textMuted} strokeWidth="1.2" />
+                  <SvgText
+                    x={lbl.x}
+                    y={lbl.y + 3}
+                    fontSize="9"
+                    fontWeight="700"
+                    fill={colors.textMuted}
+                    textAnchor="middle"
+                  >
+                    {tick}
+                  </SvgText>
+                </G>
               );
             })}
 
-            <Circle cx={cx} cy={cy} r={ringR - 6} fill={tierInfo.tint} />
-
             <Path
-              d={describeArc(cx, cy, ringR, startDeg, startDeg + sweepDeg)}
-              stroke={colors.surfaceAlt}
-              strokeWidth={8.5}
-              strokeLinecap="round"
-              fill="none"
+              d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
+              fill={colors.navy}
             />
-
-            <Path
-              d={describeArc(cx, cy, ringR, startDeg, activeEndDeg)}
-              stroke="url(#smokeRingGrad)"
-              strokeWidth={8.5}
-              strokeLinecap="round"
-              fill="none"
-            />
-
-            <Circle
-              cx={thumb.x}
-              cy={thumb.y}
-              r={6.5}
-              fill="#FFFFFF"
-              stroke={tierInfo.color}
-              strokeWidth={3}
-            />
+            <Circle cx={cx} cy={cy} r="6.5" fill={colors.navy} />
+            <Circle cx={cx} cy={cy} r="2.8" fill="#FFFFFF" />
           </Svg>
 
-          <View style={styles.ringCenterOverlay} pointerEvents="none">
-            <Ionicons name="shield-checkmark" size={14} color={tierInfo.color} />
-            <Text
-              style={[styles.ringBigValue, { fontSize: 18, color: colors.textDark }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {peakLevel} ppm
-            </Text>
-          </View>
-        </View>
-
-        {/* Right: Dual Clean Metric Bars (Smoke & Gas) */}
-        <View style={styles.gasBarsCol}>
-          <View style={styles.metricBarBlock}>
-            <View style={styles.metricBarHeader}>
-              <Text style={[styles.metricBarName, { color: colors.textDark }]}>Khói</Text>
-              <Text style={[styles.metricBarValue, { color: smokeColor }]}>{smokeLevel} ppm</Text>
-            </View>
-            <View style={[styles.metricTrack, { backgroundColor: colors.surfaceAlt }]}>
-              <View
-                style={[
-                  styles.metricFill,
-                  { width: `${Math.max(6, smokePct)}%`, backgroundColor: smokeColor },
-                ]}
-              />
-            </View>
-          </View>
-
-          <View style={styles.metricBarBlock}>
-            <View style={styles.metricBarHeader}>
-              <Text style={[styles.metricBarName, { color: colors.textDark }]}>Khí Gas</Text>
-              <Text style={[styles.metricBarValue, { color: gasColor }]}>{gasLevel} ppm</Text>
-            </View>
-            <View style={[styles.metricTrack, { backgroundColor: colors.surfaceAlt }]}>
-              <View
-                style={[
-                  styles.metricFill,
-                  { width: `${Math.max(6, gasPct)}%`, backgroundColor: gasColor },
-                ]}
-              />
-            </View>
-          </View>
-
-          <Text style={[styles.gasThresholdNote, { color: colors.textMuted }]} numberOfLines={1}>
-            Cảnh báo ≥120 • Báo động ≥200 ppm
-          </Text>
-        </View>
-      </View>
-
-      {/* Bottom 3-Tier Status Strip */}
-      <View style={styles.tierPillsRow}>
-        {(
-          [
-            { idx: 0, label: 'An toàn <120', color: '#0BB5AD', tint: '#E7F8F7' },
-            { idx: 1, label: 'Cảnh báo ≥120', color: '#F59E0B', tint: '#FEF3C7' },
-            { idx: 2, label: 'Nguy hiểm ≥200', color: '#EF4444', tint: '#FEE2E2' },
-          ] as const
-        ).map((tier) => {
-          const active = tierInfo.levelIdx === tier.idx;
-          return (
-            <View
-              key={tier.idx}
-              style={[
-                styles.tierPill,
-                {
-                  backgroundColor: active ? tier.tint : colors.surfaceAlt,
-                  borderColor: active ? tier.color + '66' : 'transparent',
-                },
-              ]}
-            >
-              <View style={[styles.tierPillDot, { backgroundColor: tier.color }]} />
-              <Text
-                style={[
-                  styles.tierPillText,
-                  { color: active ? tier.color : colors.textMuted, fontWeight: active ? '800' : '600' },
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {tier.label}
+          <Text style={[styles.gasBigValue, { color: tierInfo.color }]}>{peakLevel} ppm</Text>
+          <View style={styles.gasSplitRow}>
+            <View style={[styles.gasSplitChip, { backgroundColor: colors.surfaceAlt }]}>
+              <Text style={[styles.gasSubLabel, { color: colors.textDark }]}>
+                Khói: {smokeLevel} ppm
               </Text>
             </View>
-          );
-        })}
+            <View style={[styles.gasSplitChip, { backgroundColor: colors.surfaceAlt }]}>
+              <Text style={[styles.gasSubLabel, { color: colors.textDark }]}>
+                Gas: {gasLevel} ppm
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.tierBarCol}>
+          <Svg width={104} height={144} viewBox="0 0 104 144">
+            <Rect x="38" y="10" width="15" height="30" fill="#EF4444" rx="3" />
+            <Rect x="38" y="40" width="15" height="30" fill="#F59E0B" />
+            <Rect x="38" y="70" width="15" height="30" fill="#0EA5E9" />
+            <Rect x="38" y="100" width="15" height="30" fill="#0BB5AD" rx="3" />
+
+            <SvgText x="2" y="28" fontSize="8.5" fontWeight="800" fill="#EF4444">
+              NGUY
+            </SvgText>
+            <SvgText x="2" y="58" fontSize="8.5" fontWeight="800" fill="#D97706">
+              CAO
+            </SvgText>
+            <SvgText x="2" y="88" fontSize="8.5" fontWeight="800" fill="#0284C7">
+              VỪA
+            </SvgText>
+            <SvgText x="2" y="118" fontSize="8.5" fontWeight="800" fill="#0BB5AD">
+              THẤP
+            </SvgText>
+
+            <Line x1="34" y1={markerY} x2="68" y2={markerY} stroke={colors.navy} strokeWidth="2" />
+            <Circle
+              cx="82"
+              cy={markerY}
+              r="14"
+              fill={colors.surface}
+              stroke={tierInfo.color}
+              strokeWidth="2.5"
+            />
+            <SvgText
+              x="82"
+              y={markerY + 3.5}
+              fontSize="9"
+              fontWeight="800"
+              fill={colors.textDark}
+              textAnchor="middle"
+            >
+              {peakLevel}
+            </SvgText>
+          </Svg>
+        </View>
       </View>
     </View>
   );
@@ -654,7 +437,7 @@ export function SmokeGasGauge({
 const styles = StyleSheet.create({
   bentoCard: {
     borderRadius: 22,
-    padding: 14,
+    padding: 13,
     borderWidth: 1,
     shadowColor: '#142B3B',
     shadowOffset: { width: 0, height: 6 },
@@ -664,64 +447,6 @@ const styles = StyleSheet.create({
   },
   bentoHalf: {
     flex: 1,
-  },
-  envCard: {
-    padding: 16,
-    marginBottom: 12,
-  },
-  envTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  envCaption: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  envTempRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-  },
-  envTempHero: {
-    fontSize: 28,
-    fontWeight: '900',
-    letterSpacing: -0.6,
-  },
-  envStatusText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  envIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  envDivider: {
-    height: 1,
-    marginVertical: 12,
-    opacity: 0.7,
-  },
-  envMetricsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  envMetricCol: {
-    flex: 1,
-  },
-  envMetricLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  envMetricVal: {
-    fontSize: 14,
-    fontWeight: '800',
   },
   cardHeader: {
     flexDirection: 'row',
@@ -740,98 +465,65 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '800',
   },
-  ringWrap: {
+  dialCenterWrap: {
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  ringCenterOverlay: {
-    position: 'absolute',
+  valueRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    width: '68%',
-    gap: 2,
+    gap: 4,
+    marginTop: -4,
   },
-  ringBigValue: {
+  dialBigValue: {
+    fontSize: 19,
     fontWeight: '900',
-    letterSpacing: -0.4,
-    textAlign: 'center',
+    letterSpacing: -0.3,
   },
-  ringFootHint: {
-    fontSize: 10,
+  thresholdFoot: {
+    fontSize: 9.5,
     fontWeight: '600',
-    marginTop: 6,
+    marginTop: 5,
     textAlign: 'center',
   },
   statusChip: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 99,
   },
   statusChipText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
   },
-  gasModernRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 4,
-  },
-  gasBarsCol: {
-    flex: 1,
-    gap: 10,
-  },
-  metricBarBlock: {
-    gap: 4,
-  },
-  metricBarHeader: {
+  gasRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  metricBarName: {
-    fontSize: 12.5,
-    fontWeight: '700',
+  gasDialCol: {
+    flex: 1,
+    alignItems: 'center',
   },
-  metricBarValue: {
-    fontSize: 13,
-    fontWeight: '800',
+  gasBigValue: {
+    fontSize: 19,
+    fontWeight: '900',
+    marginTop: -4,
   },
-  metricTrack: {
-    height: 8,
-    borderRadius: 99,
-    overflow: 'hidden',
-  },
-  metricFill: {
-    height: '100%',
-    borderRadius: 99,
-  },
-  gasThresholdNote: {
-    fontSize: 10.5,
-    fontWeight: '600',
-  },
-  tierPillsRow: {
+  gasSplitRow: {
     flexDirection: 'row',
     gap: 6,
-    marginTop: 12,
+    marginTop: 6,
   },
-  tierPill: {
-    flex: 1,
-    flexDirection: 'row',
+  gasSplitChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  gasSubLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  tierBarCol: {
+    width: 104,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  tierPillDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  tierPillText: {
-    fontSize: 10,
   },
 });

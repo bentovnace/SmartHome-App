@@ -18,8 +18,9 @@ import { AddDeviceModal } from '@/src/shared/components/AddDeviceModal';
 import { ConfirmDeleteModal } from '@/src/shared/components/ConfirmDeleteModal';
 import { FireAlertBanner } from '@/src/shared/components/FireAlertBanner';
 import {
-  EnvironmentSummaryCard,
+  HumidityDialGauge,
   SmokeGasGauge,
+  ThermometerGauge,
 } from '@/src/shared/components/SensorGauges';
 import { Toggle } from '@/src/shared/components/Toggle';
 import { WidgetConfigModal } from '@/src/shared/components/WidgetConfigModal';
@@ -172,14 +173,15 @@ export default function HomeScreen() {
 
         <FireAlertBanner />
 
-        {/* Weather-Style Environment Summary Card */}
-        <EnvironmentSummaryCard
-          temperature={sensors.temperature}
-          humidity={sensors.humidity}
-          smokeLevel={sensors.smokeLevel}
-          gasLevel={sensors.gasLevel}
-          fireAlertActive={sensors.fireAlertActive}
-        />
+        {/* Bento Row 1: Matching Semi-Circular Temperature & Humidity Instrument Dials */}
+        <View style={styles.bentoRow}>
+          <ThermometerGauge
+            temperature={sensors.temperature}
+            fireAlertActive={sensors.fireAlertActive}
+            compact
+          />
+          <HumidityDialGauge humidity={sensors.humidity} compact />
+        </View>
 
         {/* Bento Row 2: Smoke & Gas Dial + 4-Tier Risk Meter */}
         <SmokeGasGauge
