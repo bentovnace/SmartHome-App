@@ -227,17 +227,31 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
             AsyncStorage.getItem(STORAGE_KEYS.DARK),
           ]);
 
-        if (savedMode === 'backend' || savedMode === 'esp8266_direct' || savedMode === 'mock') {
+        const isLegacyLocalUrl =
+          !savedBackend ||
+          savedBackend.includes('10.0.2.2') ||
+          savedBackend.includes('localhost');
+        if (!isLegacyLocalUrl && savedBackend) {
+          setBackendUrl(savedBackend);
+        }
+        if (savedToken === 'mock-token') {
+          setConnectionMode('backend');
+          await AsyncStorage.multiRemove([
+            STORAGE_KEYS.TOKEN,
+            STORAGE_KEYS.USER,
+            STORAGE_KEYS.MODE,
+            STORAGE_KEYS.BACKEND_URL,
+          ]);
+        } else if (savedMode === 'backend' || savedMode === 'esp8266_direct') {
           setConnectionMode(savedMode);
         }
-        if (savedBackend) setBackendUrl(savedBackend);
         if (savedEsp) setEsp8266Url(savedEsp);
         if (savedLang === 'vi' || savedLang === 'en') {
           setLanguageState(savedLang);
           await i18n.changeLanguage(savedLang);
         }
         if (savedDark === 'true') setDarkModeState(true);
-        if (savedToken && savedUser) {
+        if (savedToken && savedToken !== 'mock-token' && savedUser) {
           setToken(savedToken);
           setUser(JSON.parse(savedUser) as UserAccount);
         }

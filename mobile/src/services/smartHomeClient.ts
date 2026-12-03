@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import type {
   AutomationRule,
   DashboardWidget,
@@ -14,15 +13,14 @@ import type {
   UserAccount,
 } from '@/src/types/smarthome';
 
+export const RENDER_BACKEND_URL = 'https://smarthome-backend-i7q3.onrender.com';
+
 export function getDefaultBackendUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_BACKEND_URL?.trim().replace(/\/+$/, '');
   if (envUrl) {
     return envUrl;
   }
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:4000';
-  }
-  return 'http://localhost:4000';
+  return RENDER_BACKEND_URL;
 }
 
 export const DEFAULT_ESP8266_URL = 'http://192.168.1.100';
