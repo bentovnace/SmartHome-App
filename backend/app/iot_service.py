@@ -1,0 +1,774 @@
+from __future__ import annotations
+
+import os
+import random
+import secrets
+import time
+from typing import Any
+
+import httpx
+from fastapi import WebSocket
+
+from .notifications import dispatch_fire_notifications
+from .store import JsonStore, now_iso
+
+FIRE_SMOKE_THRESHOLD = 200
+SMOKE_WARN_THRESHOLD = 120
+GAS_WARN_THRESHOLD = 120
+FIRE_GAS_THRESHOLD = 200
+TEMP_WARN_THRESHOLD = 45.0
+FIRE_TEMP_THRESHOLD = 57.0
+EVENT_LOG_LIMIT = 100
+COMMAND_MAX_AGE_SEC = 10.0
+
+
+class IotService:
+    def __init__(self, store: JsonStore) -> None:
+        self.store = store
+        self.ws_clients: set[WebSocket] = set()
+        self.simulator_enabled: bool = True
+
+    def append_event(self, code: str, source: str, message: str) -> dict[str, Any]:
+        evt = {
+            'id': f'evt-{int(time.time() * 1000)}-{secrets.token_hex(2)}',
+            'code': code,
+            'source': source,
+            'message': message,
+            'timestamp': now_iso(),
+        }
+        log = self.store.data.setdefault('eventLog', [])
+        log.insert(0, evt)
+        self.store.data['eventLog'] = log[:EVENT_LOG_LIMIT]
+        return evt
+
+    def sync_door_timers(self) -> dict[str, Any]:
+        lock = self.store.data['doorLock']
+        now_ts = time.time()
+        changed = False
+
+        app_locked_until = lock.get('appLockedUntil')
+        if app_locked_until and now_ts >= float(app_locked_until):
+            lock['appLockedUntil'] = None
+            lock['failedAttempts'] = 0
+            if lock.get('doorState') == 'LOCKED':
+                lock['doorState'] = 'IDLE'
+            changed = True
+
+        pulse_until = lock.get('pulseUntil')
+        rest_until = lock.get('restUntil')
+        if pulse_until and now_ts >= float(pulse_until):
+            lock['pulseUntil'] = None
+            lock['isLocked'] = True
+            rest_sec = int(lock.get('restSeconds', 5))
+            lock['restUntil'] = now_ts + rest_sec
+            lock['doorState'] = 'REST'
+            changed = True
+        elif rest_until and now_ts >= float(rest_until):
+            lock['restUntil'] = None
+            if not lock.get('appLockedUntil'):
+                lock['doorState'] = 'IDLE'
+            changed = True
+
+        if changed:
+            self.store.save()
+        return lock
+
+    async def register_client(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.ws_clients.add(ws)
+        await ws.send_json({
+            'event': 'snapshot',
+            'data': self.get_public_snapshot(),
+            'timestamp': now_iso(),
+        })
+
+    def unregister_client(self, ws: WebSocket) -> None:
+        self.ws_clients.discard(ws)
+
+    async def broadcast(self, event: str, data: Any) -> None:
+        if not self.ws_clients:
+            return
+        message = {'event': event, 'data': data, 'timestamp': now_iso()}
+        dead: list[WebSocket] = []
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_json(message)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.ws_clients.discard(ws)
+
+    def get_public_snapshot(self) -> dict[str, Any]:
+        self.sync_door_timers()
+        state = self.store.data
+        safe_lock = {k: v for k, v in state['doorLock'].items() if k != 'pinHash'}
+        return {
+            'devices': state['devices'],
+            'doorLock': safe_lock,
+            'sensors': state['sensors'],
+            'telemetryHistory': state['telemetryHistory'],
+            'alerts': state['alerts'],
+            'eventLog': state.get('eventLog', []),
+            'hardware': state.get('hardware', {}),
+            'widgets': state.get('widgets', []),
+            'automationRules': state.get('automationRules', []),
+        }
+
+    def _append_history(self, sensors: dict[str, Any]) -> None:
+        state = self.store.data
+        active_watts = sum(d['powerWatts'] for d in state['devices'] if d.get('isOn'))
+        state['telemetryHistory'].append({
+            'timestamp': sensors['updatedAt'],
+            'temperature': sensors['temperature'],
+            'humidity': sensors['humidity'],
+            'smokeLevel': sensors['smokeLevel'],
+            'gasLevel': sensors.get('gasLevel', 0),
+            'powerKwh': round((active_watts / 1000.0) * 1.2 + 0.3, 2),
+        })
+        if len(state['telemetryHistory']) > 24:
+            state['telemetryHistory'] = state['telemetryHistory'][-24:]
+
+    async def tick_simulator(self) -> None:
+        if not self.simulator_enabled:
+            return
+        self.sync_door_timers()
+        state = self.store.data
+        current = state['sensors']
+        now = now_iso()
+
+        if current.get('fireAlertActive'):
+            alarm_state = current.get('alarmState', 'ALARM_FIRE')
+            is_gas_only = alarm_state == 'ALARM_GAS'
+            next_sensors = {
+                **current,
+                'temperature': round(31.5 + random.random() * 2.0, 1) if is_gas_only else round(58.0 + random.random() * 4.0, 1),
+                'humidity': round(max(25.0, float(current['humidity']) - 0.3), 1),
+                'smokeLevel': round(45 + random.random() * 15) if is_gas_only else round(340 + random.random() * 60),
+                'gasLevel': round(320 + random.random() * 60) if is_gas_only else round(90 + random.random() * 30),
+                'flameDetected': False,
+                'lastHardwareSeenAt': now,
+                'source': 'simulator',
+                'updatedAt': now,
+            }
+        else:
+            temp = min(34.0, max(22.0, round(float(current['temperature']) + (random.random() - 0.5) * 0.6, 1)))
+            hum = min(82.0, max(40.0, round(float(current['humidity']) + (random.random() - 0.5) * 1.4, 1)))
+            smoke = round(10 + random.random() * 14)
+            gas = round(14 + random.random() * 16)
+            warmup = max(0, int(current.get('warmupRemainingSec', 0)) - 2)
+            next_sensors = {
+                **current,
+                'temperature': temp,
+                'humidity': hum,
+                'smokeLevel': smoke,
+                'gasLevel': gas,
+                'flameDetected': False,
+                'alarmState': 'FAULT' if current.get('sensorFault') else 'SAFE',
+                'fireAlertActive': False,
+                'warmupRemainingSec': warmup,
+                'lastHardwareSeenAt': now,
+                'source': 'simulator',
+                'updatedAt': now,
+            }
+
+        state['sensors'] = next_sensors
+        self._append_history(next_sensors)
+        self.store.save()
+        await self.broadcast('telemetry', {'sensors': next_sensors, 'history': state['telemetryHistory']})
+
+    async def ingest_telemetry(
+        self,
+        temperature: float | None = None,
+        humidity: float | None = None,
+        smoke_level: int | None = None,
+        gas_level: int | None = None,
+        flame_detected: bool | None = None,
+        sensor_fault: bool | None = None,
+        sensor_fault_detail: str | None = None,
+        warmup_remaining_sec: int | None = None,
+        uart_line: str | None = None,
+    ) -> dict[str, Any]:
+        state = self.store.data
+        prev = state['sensors']
+        now = now_iso()
+
+        if uart_line:
+            line = uart_line.strip()
+            if line.startswith('ENV:'):
+                parts = line[4:].split(',')
+                if len(parts) >= 4:
+                    try:
+                        temperature = float(parts[0]) / 10.0
+                        humidity = float(parts[1]) / 10.0
+                        gas_level = int(float(parts[2]))
+                        smoke_level = int(float(parts[3]))
+                    except ValueError:
+                        pass
+            elif line.startswith('EVT:'):
+                parts = line[4:].split(',')
+                if len(parts) >= 2:
+                    evt_code = parts[1].strip().upper()
+                    evt_src = parts[2].strip().upper() if len(parts) >= 3 else 'SYSTEM'
+                    self.append_event(evt_code, evt_src, f'STM32 sự kiện {evt_code} ({evt_src})')
+                    if evt_code == 'FAULT':
+                        sensor_fault = True
+                        sensor_fault_detail = sensor_fault_detail or 'Mất tín hiệu cảm biến'
+
+        next_temp = round(temperature, 1) if temperature is not None else prev['temperature']
+        next_hum = round(humidity, 1) if humidity is not None else prev['humidity']
+        next_smoke = round(smoke_level) if smoke_level is not None else prev['smokeLevel']
+        next_gas = round(gas_level) if gas_level is not None else prev.get('gasLevel', 18)
+        next_fault = sensor_fault if sensor_fault is not None else prev.get('sensorFault', False)
+        next_fault_detail = sensor_fault_detail if sensor_fault_detail is not None else prev.get('sensorFaultDetail', '')
+        next_warmup = (
+            max(0, min(180, int(warmup_remaining_sec)))
+            if warmup_remaining_sec is not None
+            else prev.get('warmupRemainingSec', 0)
+        )
+
+        # During 3-minute warmup, gas/smoke thresholds are skipped
+        mq_active = next_warmup == 0 and not next_fault
+
+        is_alarm = False
+        is_warn = False
+        alarm_type = 'SAFE'
+        fire_reason = ''
+        send_sms_flag = True
+        send_email_flag = True
+
+        if next_fault:
+            alarm_type = 'FAULT'
+            fire_reason = next_fault_detail or 'Lỗi cảm biến (ngoài dải hoặc mất kết nối)'
+
+        if mq_active and (next_smoke >= FIRE_SMOKE_THRESHOLD or next_temp >= FIRE_TEMP_THRESHOLD or bool(flame_detected)):
+            is_alarm = True
+            alarm_type = 'ALARM_FIRE'
+            fire_reason = (
+                f'Báo động CHÁY: Nhiệt độ {next_temp:.1f}°C (≥ 57°C)'
+                if next_temp >= FIRE_TEMP_THRESHOLD
+                else f'Báo động CHÁY: Khói vượt ngưỡng ({next_smoke} ppm)'
+            )
+        elif mq_active and next_gas >= FIRE_GAS_THRESHOLD:
+            is_alarm = True
+            alarm_type = 'ALARM_GAS'
+            fire_reason = f'Báo động GAS: Khí gas vượt ngưỡng ({next_gas} ppm)'
+        elif (
+            (mq_active and (next_smoke >= SMOKE_WARN_THRESHOLD or next_gas >= GAS_WARN_THRESHOLD))
+            or next_temp >= TEMP_WARN_THRESHOLD
+        ):
+            is_warn = True
+            if not prev.get('fireAlertActive'):
+                alarm_type = 'WARN'
+
+        # Evaluate dynamic automation rules
+        for rule in state.get('automationRules', []):
+            if not rule.get('enabled'):
+                continue
+            sensor_key = rule.get('sensor')
+            val = {
+                'smokeLevel': next_smoke if mq_active else None,
+                'gasLevel': next_gas if mq_active else None,
+                'temperature': next_temp,
+                'humidity': next_hum,
+            }.get(sensor_key)
+            if val is None:
+                continue
+            op = rule.get('operator', '>=')
+            thresh = float(rule.get('threshold', 0))
+            matched = (val >= thresh) if op == '>=' else (val <= thresh)
+            if not matched:
+                continue
+
+            action = rule.get('action')
+            if action == 'fire_alert':
+                if sensor_key in ('smokeLevel', 'gasLevel') and val >= thresh and thresh >= 180:
+                    is_alarm = True
+                    alarm_type = 'ALARM_GAS' if sensor_key == 'gasLevel' else 'ALARM_FIRE'
+                elif sensor_key == 'temperature' and next_temp >= FIRE_TEMP_THRESHOLD:
+                    is_alarm = True
+                    alarm_type = 'ALARM_FIRE'
+                fire_reason = fire_reason or f"{rule.get('name')} ({val} {op} {thresh})"
+                send_sms_flag = bool(rule.get('sendSms', True))
+                send_email_flag = bool(rule.get('sendEmail', True))
+            elif action in ('turn_on_device', 'turn_off_device') and rule.get('targetDeviceId'):
+                desired = action == 'turn_on_device'
+                target_dev = next((d for d in state['devices'] if d['id'] == rule['targetDeviceId']), None)
+                if target_dev and target_dev.get('isOn') != desired:
+                    await self.update_device(target_dev['id'], is_on=desired)
+
+        final_fire_active = bool(prev.get('fireAlertActive') or is_alarm)
+        if final_fire_active and prev.get('alarmState') in ('ALARM_FIRE', 'ALARM_GAS') and not is_alarm:
+            alarm_type = prev.get('alarmState', 'ALARM_FIRE')
+        elif not final_fire_active and not is_warn and not next_fault:
+            alarm_type = 'SAFE'
+
+        # Mở cửa thoát hiểm: ALARM_FIRE + high smoke + temp >= 45°C -> once per incident
+        fire_escape_done = bool(prev.get('fireEscapeTriggered', False))
+        if (
+            (alarm_type == 'ALARM_FIRE' or is_alarm)
+            and next_smoke >= FIRE_SMOKE_THRESHOLD
+            and next_temp >= TEMP_WARN_THRESHOLD
+            and not fire_escape_done
+        ):
+            fire_escape_done = True
+            self.trigger_door_pulse(source='FIRE', reason='Tự động mở cửa thoát hiểm (cháy + khói cao + nhiệt ≥ 45°C)')
+
+        next_sensors = {
+            'temperature': next_temp,
+            'humidity': next_hum,
+            'gasLevel': next_gas,
+            'smokeLevel': next_smoke,
+            'flameDetected': False,
+            'alarmState': alarm_type,
+            'fireAlertActive': final_fire_active,
+            'buzzerMuted': bool(prev.get('buzzerMuted', False)) if final_fire_active else False,
+            'sensorFault': bool(next_fault),
+            'sensorFaultDetail': next_fault_detail if next_fault else '',
+            'warmupRemainingSec': next_warmup,
+            'fireEscapeTriggered': fire_escape_done if final_fire_active else False,
+            'lastHardwareSeenAt': now,
+            'source': 'hardware',
+            'updatedAt': now,
+        }
+        state['sensors'] = next_sensors
+        self._append_history(next_sensors)
+
+        triggered_alert = None
+        if is_alarm and not prev.get('fireAlertActive'):
+            alert_kind = 'smoke' if alarm_type == 'ALARM_GAS' else 'fire'
+            triggered_alert = await self._create_and_dispatch_fire_alert(
+                alert_kind,
+                fire_reason,
+                send_sms=send_sms_flag,
+                send_email=send_email_flag,
+            )
+            self.append_event(
+                'GAS' if alarm_type == 'ALARM_GAS' else 'FIRE',
+                'SYSTEM',
+                fire_reason,
+            )
+        else:
+            self.store.save()
+
+        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+        return {'sensors': state['sensors'], 'triggeredAlert': triggered_alert}
+
+    def trigger_door_pulse(self, source: str = 'APP', reason: str = '') -> dict[str, Any]:
+        lock = self.sync_door_timers()
+        now_ts = time.time()
+        pulse_sec = int(lock.get('pulseSeconds', 3))
+        lock['isLocked'] = False
+        lock['doorState'] = 'OPEN'
+        lock['pulseUntil'] = now_ts + pulse_sec
+        lock['restUntil'] = None
+        lock['lastChangedAt'] = now_iso()
+        lock['lastSource'] = source
+        lock['lastActionBy'] = reason or source
+        self.append_event('OPEN', source, f'Mở cửa chính ({pulse_sec}s) • Nguồn: {source}')
+        self.store.save()
+        return lock
+
+    async def simulate_fire_alert(self, reason: str | None = None, mode: str = 'fire') -> dict[str, Any]:
+        state = self.store.data
+        now = now_iso()
+        prev = state['sensors']
+
+        if mode == 'fault':
+            state['sensors'] = {
+                **prev,
+                'alarmState': 'FAULT',
+                'sensorFault': True,
+                'sensorFaultDetail': reason or 'Mất tín hiệu cảm biến nhiệt độ / khói / gas',
+                'lastHardwareSeenAt': now,
+                'source': 'simulator',
+                'updatedAt': now,
+            }
+            self.append_event('FAULT', 'SYSTEM', state['sensors']['sensorFaultDetail'])
+            self.store.save()
+            await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+            return {
+                'id': f'alert-{int(time.time() * 1000)}',
+                'type': 'fire',
+                'severity': 'warning',
+                'message': state['sensors']['sensorFaultDetail'],
+                'temperature': state['sensors']['temperature'],
+                'humidity': state['sensors']['humidity'],
+                'smokeLevel': state['sensors']['smokeLevel'],
+                'gasLevel': state['sensors'].get('gasLevel', 0),
+                'resolved': False,
+                'createdAt': now,
+                'notifications': [],
+            }
+
+        is_gas = mode == 'gas'
+        state['sensors'] = {
+            **prev,
+            'temperature': 32.0 if is_gas else 61.5,
+            'humidity': 42.0 if is_gas else 34.0,
+            'gasLevel': 390 if is_gas else 95,
+            'smokeLevel': 48 if is_gas else 420,
+            'flameDetected': False,
+            'alarmState': 'ALARM_GAS' if is_gas else 'ALARM_FIRE',
+            'fireAlertActive': True,
+            'buzzerMuted': False,
+            'sensorFault': False,
+            'sensorFaultDetail': '',
+            'warmupRemainingSec': 0,
+            'fireEscapeTriggered': False,
+            'lastHardwareSeenAt': now,
+            'source': 'simulator',
+            'updatedAt': now,
+        }
+        self._append_history(state['sensors'])
+        default_msg = (
+            'Báo động GAS: Nồng độ khí gas vượt ngưỡng nguy hiểm'
+            if is_gas
+            else 'Báo động CHÁY: Phát hiện khói và nhiệt độ cao'
+        )
+        alert = await self._create_and_dispatch_fire_alert(
+            'manual_test',
+            reason or default_msg,
+        )
+        self.append_event('GAS' if is_gas else 'FIRE', 'APP', reason or default_msg)
+        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+        return alert
+
+    async def mute_buzzer(self) -> dict[str, Any]:
+        state = self.store.data
+        sensors = state['sensors']
+        sensors['buzzerMuted'] = True
+        self.append_event('MUTE', 'APP', 'Tắt còi cảnh báo từ ứng dụng (vẫn giữ trạng thái báo động)')
+        self.store.save()
+        await self.broadcast('telemetry', {'sensors': sensors, 'history': state['telemetryHistory']})
+        return {'sensors': sensors}
+
+    async def _create_and_dispatch_fire_alert(
+        self,
+        alert_type: str,
+        reason: str,
+        send_sms: bool = True,
+        send_email: bool = True,
+        status: str = 'ALERT',
+    ) -> dict[str, Any]:
+        state = self.store.data
+        now = now_iso()
+        filtered_users = [
+            {
+                **u,
+                'smsEnabled': bool(u.get('smsEnabled')) and send_sms,
+                'emailEnabled': bool(u.get('emailEnabled')) and send_email,
+            }
+            for u in state['users']
+        ]
+        receipts = await dispatch_fire_notifications(
+            filtered_users,
+            {
+                'temperature': state['sensors']['temperature'],
+                'humidity': state['sensors']['humidity'],
+                'smokeLevel': state['sensors']['smokeLevel'],
+                'gasLevel': state['sensors'].get('gasLevel', 0),
+                'reason': reason,
+                'triggeredAt': now,
+                'status': status,
+            },
+        )
+
+        alert = {
+            'id': f'alert-{int(time.time() * 1000)}',
+            'type': alert_type,
+            'severity': 'warning' if status == 'SAFE' else 'critical',
+            'message': reason,
+            'temperature': state['sensors']['temperature'],
+            'humidity': state['sensors']['humidity'],
+            'smokeLevel': state['sensors']['smokeLevel'],
+            'gasLevel': state['sensors'].get('gasLevel', 0),
+            'resolved': status == 'SAFE',
+            'createdAt': now,
+            'notifications': receipts,
+        }
+        state['alerts'].insert(0, alert)
+        state['alerts'] = state['alerts'][:50]
+        self.store.save()
+        await self.broadcast('fire_alert', alert)
+        return alert
+
+    async def resolve_fire_alert(self) -> dict[str, Any]:
+        state = self.store.data
+        now = now_iso()
+        was_alarm = bool(state['sensors'].get('fireAlertActive'))
+        state['sensors'] = {
+            'temperature': 27.5,
+            'humidity': 58.0,
+            'gasLevel': 18,
+            'smokeLevel': 14,
+            'flameDetected': False,
+            'alarmState': 'SAFE',
+            'fireAlertActive': False,
+            'buzzerMuted': False,
+            'sensorFault': False,
+            'sensorFaultDetail': '',
+            'warmupRemainingSec': 0,
+            'fireEscapeTriggered': False,
+            'lastHardwareSeenAt': now,
+            'source': 'simulator',
+            'updatedAt': now,
+        }
+        for alert in state['alerts']:
+            if not alert.get('resolved'):
+                alert['resolved'] = True
+                alert['resolvedAt'] = now
+
+        if was_alarm:
+            await self._create_and_dispatch_fire_alert(
+                'safe',
+                'Hệ thống trở về an toàn dưới ngưỡng cảnh báo.',
+                status='SAFE',
+            )
+            self.append_event('SAFE', 'SYSTEM', 'Hệ thống trở về trạng thái AN TOÀN')
+
+        self._append_history(state['sensors'])
+        self.store.save()
+        await self.broadcast('fire_resolved', {'sensors': state['sensors'], 'alerts': state['alerts'], 'eventLog': state.get('eventLog', [])})
+        await self.broadcast('telemetry', {'sensors': state['sensors'], 'history': state['telemetryHistory']})
+        return {'sensors': state['sensors'], 'alerts': state['alerts'], 'eventLog': state.get('eventLog', [])}
+
+    async def update_device(
+        self,
+        device_id: str,
+        is_on: bool | None = None,
+        level: int | None = None,
+        name: str | None = None,
+        room: str | None = None,
+        device_type: str | None = None,
+        gpio_pin: str | None = None,
+        power_watts: int | None = None,
+        auto_rule: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        state = self.store.data
+        device = next((d for d in state['devices'] if d['id'] == device_id), None)
+        if not device:
+            return None
+
+        if name is not None and name.strip():
+            device['name'] = name.strip()
+        if room is not None:
+            device['room'] = room
+        if device_type is not None:
+            device['type'] = device_type
+            default_levels = {'light': 80, 'ac': 25, 'fan': 2, 'speaker': 50}
+            if device_type in default_levels and 'level' not in device:
+                device['level'] = default_levels[device_type]
+            elif device_type == 'plug':
+                device.pop('level', None)
+        if gpio_pin is not None:
+            clean_pin = gpio_pin.strip()
+            device['gpioPin'] = clean_pin if clean_pin else None
+        if power_watts is not None:
+            device['powerWatts'] = int(power_watts)
+        if auto_rule is not None:
+            device['autoRule'] = auto_rule
+        if is_on is not None:
+            device['isOn'] = is_on
+        if level is not None:
+            if device['type'] == 'ac':
+                device['level'] = min(30, max(16, int(level)))
+            elif device['type'] == 'fan':
+                device['level'] = min(3, max(1, int(level)))
+            else:
+                device['level'] = min(100, max(0, int(level)))
+        device['updatedAt'] = now_iso()
+
+        self.store.save()
+        await self._forward_device_to_esp8266(device)
+        await self.broadcast('device_updated', device)
+        return device
+
+    async def create_device(
+        self,
+        name: str,
+        room: str,
+        device_type: str,
+        gpio_pin: str | None = None,
+        power_watts: int | None = None,
+    ) -> dict[str, Any]:
+        default_watts = {
+            'light': 15,
+            'ac': 950,
+            'fan': 45,
+            'speaker': 20,
+            'plug': 120,
+        }
+        default_levels: dict[str, int] = {
+            'light': 80,
+            'ac': 25,
+            'fan': 2,
+            'speaker': 50,
+        }
+        now = now_iso()
+        new_device: dict[str, Any] = {
+            'id': f'dev-{int(time.time() * 1000)}',
+            'name': name.strip(),
+            'room': room,
+            'type': device_type,
+            'gpioPin': gpio_pin.strip() if gpio_pin and gpio_pin.strip() else None,
+            'isOn': False,
+            'powerWatts': power_watts if power_watts is not None else default_watts.get(device_type, 50),
+            'todayKwh': 0.0,
+            'updatedAt': now,
+        }
+        if device_type in default_levels:
+            new_device['level'] = default_levels[device_type]
+
+        self.store.data['devices'].append(new_device)
+        self.store.save()
+        await self.broadcast('device_added', new_device)
+        return new_device
+
+    async def delete_device(self, device_id: str) -> bool:
+        devices = self.store.data['devices']
+        next_devices = [d for d in devices if d['id'] != device_id]
+        if len(next_devices) == len(devices):
+            return False
+        self.store.data['devices'] = next_devices
+        self.store.save()
+        await self.broadcast('device_deleted', {'id': device_id})
+        return True
+
+    # --- Dashboard Hardware, Widgets & Automation Rules ---
+    async def update_hardware(self, patch: dict[str, Any]) -> dict[str, Any]:
+        hw = self.store.data.setdefault('hardware', {})
+        if patch.get('deviceName'):
+            hw['deviceName'] = str(patch['deviceName']).strip()
+        if patch.get('boardType'):
+            hw['boardType'] = str(patch['boardType']).strip()
+        if patch.get('mcuType'):
+            hw['mcuType'] = str(patch['mcuType']).strip()
+        if patch.get('heartbeatSec') is not None:
+            hw['heartbeatSec'] = int(patch['heartbeatSec'])
+        if patch.get('offlineTimeoutSec') is not None:
+            hw['offlineTimeoutSec'] = int(patch['offlineTimeoutSec'])
+        if patch.get('regenerateToken'):
+            hw['authToken'] = 'sh_' + secrets.token_hex(12)
+        elif patch.get('authToken'):
+            hw['authToken'] = str(patch['authToken']).strip()
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return hw
+
+    def get_dashboard_config(self) -> dict[str, Any]:
+        return {
+            'hardware': self.store.data.get('hardware', {}),
+            'widgets': self.store.data.get('widgets', []),
+            'automationRules': self.store.data.get('automationRules', []),
+        }
+
+    async def create_widget(self, payload: dict[str, Any]) -> dict[str, Any]:
+        widget = {
+            'id': f'w-{int(time.time() * 1000)}',
+            'title': str(payload['title']).strip(),
+            'widgetType': payload['widgetType'],
+            'pin': str(payload.get('pin') or 'V0').strip().upper(),
+            'deviceId': payload.get('deviceId') or None,
+            'min': payload.get('min', 0),
+            'max': payload.get('max', 100),
+            'unit': payload.get('unit', ''),
+            'accentColor': payload.get('accentColor') or '#0BB5AD',
+            'size': payload.get('size', 'half'),
+        }
+        self.store.data.setdefault('widgets', []).append(widget)
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return widget
+
+    async def update_widget(self, widget_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        widgets = self.store.data.setdefault('widgets', [])
+        widget = next((w for w in widgets if w['id'] == widget_id), None)
+        if not widget:
+            return None
+        for key, val in patch.items():
+            if val is not None:
+                widget[key] = str(val).strip().upper() if key == 'pin' else val
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return widget
+
+    async def delete_widget(self, widget_id: str) -> bool:
+        widgets = self.store.data.setdefault('widgets', [])
+        next_widgets = [w for w in widgets if w['id'] != widget_id]
+        if len(next_widgets) == len(widgets):
+            return False
+        self.store.data['widgets'] = next_widgets
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return True
+
+    async def move_widget(self, widget_id: str, direction: str) -> list[dict[str, Any]] | None:
+        widgets = self.store.data.setdefault('widgets', [])
+        idx = next((i for i, w in enumerate(widgets) if w['id'] == widget_id), None)
+        if idx is None:
+            return None
+        target_idx = idx - 1 if direction == 'up' else idx + 1
+        if 0 <= target_idx < len(widgets):
+            widgets[idx], widgets[target_idx] = widgets[target_idx], widgets[idx]
+            self.store.save()
+            await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return widgets
+
+    async def create_rule(self, payload: dict[str, Any]) -> dict[str, Any]:
+        rule = {
+            'id': f'rule-{int(time.time() * 1000)}',
+            'name': str(payload['name']).strip(),
+            'sensor': payload['sensor'],
+            'operator': payload.get('operator', '>='),
+            'threshold': float(payload['threshold']),
+            'action': payload['action'],
+            'targetDeviceId': payload.get('targetDeviceId') or None,
+            'sendSms': bool(payload.get('sendSms', True)),
+            'sendEmail': bool(payload.get('sendEmail', True)),
+            'enabled': bool(payload.get('enabled', True)),
+        }
+        self.store.data.setdefault('automationRules', []).append(rule)
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return rule
+
+    async def update_rule(self, rule_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        rules = self.store.data.setdefault('automationRules', [])
+        rule = next((r for r in rules if r['id'] == rule_id), None)
+        if not rule:
+            return None
+        for key, val in patch.items():
+            if val is not None:
+                rule[key] = val
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return rule
+
+    async def delete_rule(self, rule_id: str) -> bool:
+        rules = self.store.data.setdefault('automationRules', [])
+        next_rules = [r for r in rules if r['id'] != rule_id]
+        if len(next_rules) == len(rules):
+            return False
+        self.store.data['automationRules'] = next_rules
+        self.store.save()
+        await self.broadcast('dashboard_updated', self.get_dashboard_config())
+        return True
+
+    async def _forward_device_to_esp8266(self, device: dict[str, Any]) -> None:
+        esp_url = os.getenv('ESP8266_BASE_URL', '').strip().rstrip('/')
+        if not esp_url:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                await client.post(
+                    f'{esp_url}/relay',
+                    json={
+                        'id': device['id'],
+                        'pin': device.get('gpioPin'),
+                        'isOn': device['isOn'],
+                        'level': device.get('level'),
+                    },
+                )
+        except Exception:
+            # Do not fail API response if local ESP8266 board is offline
+            pass

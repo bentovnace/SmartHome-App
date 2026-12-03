@@ -1,0 +1,27 @@
+# Python / Backend
+backend/.venv/
+backend/.env
+backend/data/db.json
+backend/.pytest_cache/
+backend/.deepeval/
+data/
+.deepeval/
+**/__pycache__/
+*.py[cod]
+
+# Node / Expo / Mobile
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/dist-verify/
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.cxx/
+mobile/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+!mobile/android/app/debug.keystore
+.DS_Store

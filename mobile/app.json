@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "SmartHome",
+    "slug": "smarthome-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "oklahome",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.oklahome.smarthome"
+    },
+    "android": {
+      "edgeToEdgeEnabled": true,
+      "package": "com.oklahome.smarthome",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

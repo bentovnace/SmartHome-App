@@ -1,0 +1,129 @@
+{
+  "app": {
+    "name": "Oklahome",
+    "subtitle": "Nhà thông minh & An toàn cháy nổ"
+  },
+  "nav": {
+    "home": "Trang chủ",
+    "stats": "Thống kê",
+    "lock": "Khóa cửa",
+    "alerts": "Cảnh báo",
+    "settings": "Cài đặt"
+  },
+  "auth": {
+    "welcomeBack": "Chào mừng trở lại",
+    "welcomeSubtitle": "Quản lý ngôi nhà thông minh của bạn thật dễ dàng",
+    "createAccount": "Tạo tài khoản mới",
+    "createSubtitle": "Đăng ký để điều khiển thiết bị và nhận cảnh báo cháy",
+    "email": "Email",
+    "password": "Mật khẩu",
+    "phone": "Số điện thoại (nhận SMS cháy)",
+    "signIn": "Đăng nhập",
+    "signUp": "Đăng ký",
+    "noAccount": "Chưa có tài khoản?",
+    "hasAccount": "Đã có tài khoản?",
+    "logout": "Đăng xuất"
+  },
+  "rooms": {
+    "all": "Tất cả",
+    "living_room": "Phòng khách",
+    "bedroom": "Phòng ngủ",
+    "kitchen": "Nhà bếp",
+    "bathroom": "Phòng tắm",
+    "entrance": "Cửa chính"
+  },
+  "home": {
+    "houseTitle": "Nhà của bạn",
+    "temperature": "Nhiệt độ",
+    "humidity": "Độ ẩm",
+    "smoke": "Khói / Gas",
+    "fireSafe": "An toàn",
+    "fireDanger": "BÁO CHÁY!",
+    "devicesOn": "đang bật",
+    "quickLock": "Khóa cửa chính",
+    "locked": "Đang khóa",
+    "unlocked": "Đang mở",
+    "tapToControl": "Chạm vào thiết bị để chỉnh chi tiết"
+  },
+  "device": {
+    "power": "Nguồn",
+    "on": "BẬT",
+    "off": "TẮT",
+    "brightness": "Độ sáng",
+    "targetTemp": "Nhiệt độ đặt",
+    "fanSpeed": "Tốc độ quạt",
+    "powerUsage": "Công suất",
+    "todayUsage": "Tiêu thụ hôm nay",
+    "gpioPin": "Chân ESP8266",
+    "addTitle": "Thêm thiết bị mới",
+    "addBtn": "Thêm",
+    "deviceName": "Tên thiết bị",
+    "deviceNamePlaceholder": "Ví dụ: Đèn ban công",
+    "room": "Phòng",
+    "type": "Loại thiết bị",
+    "gpioOptional": "Chân GPIO ESP8266 (tùy chọn)",
+    "wattsOptional": "Công suất định mức (W)",
+    "saveDevice": "Lưu thiết bị",
+    "cancel": "Hủy",
+    "deleteBtn": "Xóa thiết bị",
+    "deleteConfirmTitle": "Xác nhận xóa thiết bị",
+    "deleteConfirmMsg": "Bạn có chắc muốn xóa thiết bị này khỏi ngôi nhà?",
+    "types": {
+      "light": "Đèn",
+      "ac": "Điều hòa",
+      "fan": "Quạt",
+      "plug": "Ổ cắm",
+      "speaker": "Loa"
+    }
+  },
+  "lock": {
+    "title": "Khóa cửa thông minh",
+    "statusLocked": "Cửa đang được khóa an toàn",
+    "statusUnlocked": "Cửa đang mở khóa",
+    "lockNow": "Khóa cửa ngay",
+    "unlockNow": "Mở khóa cửa",
+    "enterPin": "Nhập mã PIN để mở khóa",
+    "changePinTitle": "Đổi mật khẩu khóa cửa",
+    "currentPin": "Mã PIN hiện tại",
+    "newPin": "Mã PIN mới (4 - 6 chữ số)",
+    "confirmPin": "Nhập lại mã PIN mới",
+    "savePin": "Cập nhật mã PIN",
+    "lastUpdated": "Cập nhật gần nhất"
+  },
+  "alerts": {
+    "title": "Trung tâm cảnh báo cháy",
+    "safeTitle": "Hệ thống đang an toàn",
+    "safeDesc": "Cảm biến nhiệt độ, khói và ngọn lửa hoạt động bình thường.",
+    "dangerTitle": "CẢNH BÁO CHÁY KHẨN CẤP!",
+    "dangerDesc": "Phát hiện khói/nhiệt độ cao bất thường! Đã gửi thông báo SMS & Email.",
+    "simulateBtn": "Cảnh báo khẩn cấp",
+    "resolveBtn": "Đã an toàn — Tắt báo động",
+    "historyTitle": "Lịch sử cảnh báo & Gửi SMS/Email",
+    "noAlerts": "Chưa có cảnh báo cháy nào được ghi nhận."
+  },
+  "stats": {
+    "title": "Thống kê cảm biến",
+    "todayConsumption": "Tiêu thụ hiện tại",
+    "tempTrend": "Nhiệt độ theo thời gian (°C)",
+    "humidityTrend": "Độ ẩm theo thời gian (%)",
+    "normalStatus": "Bình thường"
+  },
+  "settings": {
+    "title": "Cài đặt",
+    "profileSection": "Thông tin nhận cảnh báo cháy",
+    "alertEmail": "Email nhận cảnh báo",
+    "alertPhone": "SĐT nhận SMS khẩn cấp",
+    "enableEmail": "Gửi Email khi có cháy",
+    "enableSms": "Gửi SMS khi có cháy",
+    "saveProfile": "Lưu thông tin cảnh báo",
+    "connectionSection": "Chế độ kết nối phần cứng",
+    "modeBackend": "Python Backend (Mockup + ESP8266)",
+    "modeEspDirect": "Trực tiếp ESP8266 (WiFi LAN)",
+    "modeMock": "Giả lập Offline (Không cần server)",
+    "backendUrl": "Địa chỉ Python Backend",
+    "espUrl": "Địa chỉ IP ESP8266",
+    "testConnection": "Kiểm tra & Lưu kết nối",
+    "language": "Ngôn ngữ",
+    "darkMode": "Giao diện tối"
+  }
+}

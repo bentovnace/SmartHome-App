@@ -1,0 +1,129 @@
+{
+  "app": {
+    "name": "Oklahome",
+    "subtitle": "Smart Home & Fire Safety"
+  },
+  "nav": {
+    "home": "Home",
+    "stats": "Statistics",
+    "lock": "Door Lock",
+    "alerts": "Alerts",
+    "settings": "Settings"
+  },
+  "auth": {
+    "welcomeBack": "Welcome back",
+    "welcomeSubtitle": "Let's make your home be smart easily with us",
+    "createAccount": "Create account",
+    "createSubtitle": "Register to control devices and receive fire alerts",
+    "email": "Email",
+    "password": "Password",
+    "phone": "Phone number (for Fire SMS)",
+    "signIn": "Sign in",
+    "signUp": "Sign up",
+    "noAccount": "Didn't have an account?",
+    "hasAccount": "Already have an account?",
+    "logout": "Log out"
+  },
+  "rooms": {
+    "all": "All Devices",
+    "living_room": "Living Room",
+    "bedroom": "Bedroom",
+    "kitchen": "Kitchen",
+    "bathroom": "Bathroom",
+    "entrance": "Entrance"
+  },
+  "home": {
+    "houseTitle": "Your Smart House",
+    "temperature": "Temperature",
+    "humidity": "Humidity",
+    "smoke": "Smoke / Gas",
+    "fireSafe": "Safe",
+    "fireDanger": "FIRE ALERT!",
+    "devicesOn": "active",
+    "quickLock": "Front Door Lock",
+    "locked": "Locked",
+    "unlocked": "Unlocked",
+    "tapToControl": "Tap any device card for detail controls"
+  },
+  "device": {
+    "power": "Power",
+    "on": "ON",
+    "off": "OFF",
+    "brightness": "Brightness",
+    "targetTemp": "Target Temp",
+    "fanSpeed": "Fan Speed",
+    "powerUsage": "Power",
+    "todayUsage": "Today Usage",
+    "gpioPin": "ESP8266 Pin",
+    "addTitle": "Add New Device",
+    "addBtn": "Add",
+    "deviceName": "Device name",
+    "deviceNamePlaceholder": "e.g. Balcony Light",
+    "room": "Room",
+    "type": "Device type",
+    "gpioOptional": "ESP8266 GPIO Pin (optional)",
+    "wattsOptional": "Power rating (W)",
+    "saveDevice": "Save Device",
+    "cancel": "Cancel",
+    "deleteBtn": "Delete Device",
+    "deleteConfirmTitle": "Confirm Delete",
+    "deleteConfirmMsg": "Are you sure you want to remove this device?",
+    "types": {
+      "light": "Light",
+      "ac": "AC",
+      "fan": "Fan",
+      "plug": "Plug",
+      "speaker": "Speaker"
+    }
+  },
+  "lock": {
+    "title": "Smart Door Lock",
+    "statusLocked": "Front door is securely locked",
+    "statusUnlocked": "Front door is currently unlocked",
+    "lockNow": "Lock Door",
+    "unlockNow": "Unlock Door",
+    "enterPin": "Enter PIN to unlock",
+    "changePinTitle": "Change Door Lock PIN",
+    "currentPin": "Current PIN (default: 123456)",
+    "newPin": "New PIN (4 - 6 digits)",
+    "confirmPin": "Confirm New PIN",
+    "savePin": "Update PIN",
+    "lastUpdated": "Last updated"
+  },
+  "alerts": {
+    "title": "Fire Alert Center",
+    "safeTitle": "Home Status: Safe",
+    "safeDesc": "Temperature, smoke and flame sensors are operating normally.",
+    "dangerTitle": "EMERGENCY FIRE ALERT!",
+    "dangerDesc": "Abnormal smoke/heat detected! SMS & Email notifications dispatched.",
+    "simulateBtn": "Simulate Fire Alert (Test SMS/Email)",
+    "resolveBtn": "Mark Safe — Silence Alarm",
+    "historyTitle": "Alert & SMS/Email Delivery Log",
+    "noAlerts": "No fire alerts recorded yet."
+  },
+  "stats": {
+    "title": "Sensor Statistics",
+    "todayConsumption": "Active Consumption",
+    "tempTrend": "Temperature Trend (°C)",
+    "humidityTrend": "Humidity Trend (%)",
+    "normalStatus": "Normal"
+  },
+  "settings": {
+    "title": "Settings",
+    "profileSection": "Fire Notification Contacts",
+    "alertEmail": "Alert Email",
+    "alertPhone": "Emergency SMS Phone",
+    "enableEmail": "Send Email on fire",
+    "enableSms": "Send SMS on fire",
+    "saveProfile": "Save Contact Settings",
+    "connectionSection": "Hardware Connection Mode",
+    "modeBackend": "Python Backend (Mockup + ESP8266)",
+    "modeEspDirect": "Direct ESP8266 (Local WiFi)",
+    "modeMock": "Offline Simulator (No server)",
+    "backendUrl": "Python Backend URL",
+    "espUrl": "ESP8266 IP URL",
+    "testConnection": "Test & Save Connection",
+    "language": "Language",
+    "darkMode": "Dark Theme"
+  }
+}
