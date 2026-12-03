@@ -215,20 +215,19 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             'alertEmail': (body.alertEmail or normalized_email).strip(),
             'smsEnabled': bool(body.smsEnabled and body.phone.strip()),
             'emailEnabled': bool(body.emailEnabled),
-            'dataMode': 'clean' if body.cleanMode else 'demo',
+            'dataMode': 'clean',
             'createdAt': now_iso(),
         }
         store.data['users'].append(new_user)
-        if body.cleanMode:
-            store.data.setdefault('workspaces', {})[user_id] = create_clean_workspace(
-                username=clean_username,
-                door_pin=body.doorPin,
-                device_token=device_token,
-            )
+        store.data.setdefault('workspaces', {})[user_id] = create_clean_workspace(
+            username=clean_username,
+            door_pin=body.doorPin,
+            device_token=device_token,
+        )
         store.save()
         return {
             'user': store.to_public_user(new_user),
-            'deviceToken': device_token if body.cleanMode else store.data['hardware']['authToken'],
+            'deviceToken': device_token,
         }
 
     @app.patch(

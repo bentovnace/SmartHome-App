@@ -107,11 +107,10 @@ def render_admin_html() -> str:
     /* KPI Strip */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 14px;
     }
-    @media (max-width: 960px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 540px) { .kpi-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 720px) { .kpi-grid { grid-template-columns: 1fr; } }
     .kpi-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -236,7 +235,7 @@ def render_admin_html() -> str:
     .search-input:focus { border-color: var(--primary); background: #fff; }
 
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; min-width: 720px; }
+    table { width: 100%; border-collapse: collapse; min-width: 520px; }
     th {
       text-align: left;
       font-size: 11px;
@@ -385,24 +384,17 @@ def render_admin_html() -> str:
       </div>
       <div class="kpi-card">
         <div>
-          <div class="kpi-label">Tài khoản sạch (0 Mockup)</div>
+          <div class="kpi-label">Tài khoản thực (0 Mockup)</div>
           <div class="kpi-val" id="kpiClean">-</div>
         </div>
         <div class="kpi-icon" style="background:#E0F2FE;color:#0284C7;">✓</div>
       </div>
       <div class="kpi-card">
         <div>
-          <div class="kpi-label">Phần cứng đã kết nối</div>
-          <div class="kpi-val" id="kpiHw">-</div>
+          <div class="kpi-label">Device Token sẵn sàng</div>
+          <div class="kpi-val" id="kpiTokens">-</div>
         </div>
         <div class="kpi-icon" style="background:#DCFCE7;color:#16A34A;">IoT</div>
-      </div>
-      <div class="kpi-card">
-        <div>
-          <div class="kpi-label">Tổng thiết bị thực</div>
-          <div class="kpi-val" id="kpiDevices">-</div>
-        </div>
-        <div class="kpi-icon" style="background:#FEF3C7;color:#D97706;">D</div>
       </div>
     </section>
 
@@ -449,14 +441,6 @@ def render_admin_html() -> str:
             </div>
           </div>
 
-          <label class="mode-box">
-            <input id="cleanMode" type="checkbox" checked />
-            <div>
-              <div class="mode-title">Clean Mode (Không Mockup Data)</div>
-              <div class="mode-sub">Khởi tạo 0 thiết bị, cảm biến 0, tắt simulator — chỉ nhận dữ liệu phần cứng thật.</div>
-            </div>
-          </label>
-
           <button class="btn-primary" type="submit">+ Tạo tài khoản &amp; Sinh Token</button>
           <div id="formToast" class="toast"></div>
         </form>
@@ -466,7 +450,7 @@ def render_admin_html() -> str:
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Danh sách Tài khoản &amp; Trạng thái Phần cứng</h2>
+            <h2 class="card-title">Danh sách Tài khoản &amp; Device Token</h2>
             <p class="card-desc">Nhấn vào 1 dòng để xem lệnh mẫu đẩy dữ liệu phần cứng cho tài khoản đó</p>
           </div>
           <div class="toolbar">
@@ -482,12 +466,10 @@ def render_admin_html() -> str:
                 <th>Tài khoản</th>
                 <th>Chế độ</th>
                 <th>Device Token</th>
-                <th>Cảm biến / HW</th>
-                <th>Thao tác</th>
               </tr>
             </thead>
             <tbody id="usersBody">
-              <tr><td colspan="5">Đang tải...</td></tr>
+              <tr><td colspan="3">Đang tải...</td></tr>
             </tbody>
           </table>
         </div>
@@ -550,7 +532,7 @@ def render_admin_html() -> str:
 
       const tbody = document.getElementById('usersBody');
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748B;padding:24px;">Không tìm thấy tài khoản nào.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:#64748B;padding:24px;">Không tìm thấy tài khoản nào.</td></tr>';
         return;
       }
 
@@ -580,20 +562,6 @@ def render_admin_html() -> str:
                 ${u.deviceToken ? `<button class="btn-xs" onclick="copyText('${u.deviceToken}')">Copy</button>` : ''}
               </div>
             </td>
-            <td>
-              <span class="pill ${u.hardwareSeen ? 'pill-online' : 'pill-wait'}">
-                ${u.hardwareSeen ? '● Đã có HW' : 'Chờ phần cứng'}
-              </span>
-              <div style="color:#64748B;font-size:11.5px;margin-top:4px;">
-                ${Number(u.lastTemperature || 0).toFixed(1)}°C • ${Number(u.lastHumidity || 0).toFixed(1)}% • ${u.deviceCount} thiết bị
-              </div>
-            </td>
-            <td onclick="event.stopPropagation()">
-              <div class="actions-row">
-                <button class="btn-xs" onclick="rotateToken('${u.id}')">Đổi Token</button>
-                ${u.id !== 'user-demo-1' ? `<button class="btn-xs danger" onclick="deleteUser('${u.id}', '${label}')">Xóa</button>` : ''}
-              </div>
-            </td>
           </tr>
         `;
       }).join('');
@@ -608,8 +576,7 @@ def render_admin_html() -> str:
 
         document.getElementById('kpiTotal').textContent = allUsers.length;
         document.getElementById('kpiClean').textContent = allUsers.filter(u => u.dataMode === 'clean').length;
-        document.getElementById('kpiHw').textContent = allUsers.filter(u => u.hardwareSeen).length;
-        document.getElementById('kpiDevices').textContent = allUsers.reduce((s, u) => s + (u.deviceCount || 0), 0);
+        document.getElementById('kpiTokens').textContent = allUsers.filter(u => Boolean(u.deviceToken)).length;
 
         const user1 = allUsers.find(u => u.username === 'user1') || allUsers[0];
         if (user1 && !allUsers.some(u => u.deviceToken === selectedToken)) {
@@ -619,31 +586,7 @@ def render_admin_html() -> str:
         updateSnippet(selectedLabel, selectedToken);
       } catch (err) {
         document.getElementById('usersBody').innerHTML =
-          '<tr><td colspan="5" style="color:#B91C1C;padding:18px;">Lỗi tải danh sách: ' + (err && err.message ? err.message : 'Unknown') + '</td></tr>';
-      }
-    }
-
-    async function rotateToken(id) {
-      const res = await fetch('/api/admin/users/' + id, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ regenerateDeviceToken: true }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        showToast('Đã cấp Device Token mới: ' + data.deviceToken, true);
-        loadUsers();
-      }
-    }
-
-    async function deleteUser(id, label) {
-      if (!confirm('Xóa tài khoản ' + label + '?')) return;
-      const res = await fetch('/api/admin/users/' + id, { method: 'DELETE' });
-      if (res.ok) {
-        showToast('Đã xóa tài khoản ' + label, true);
-        loadUsers();
-      } else {
-        showToast('Không thể xóa tài khoản này.', false);
+          '<tr><td colspan="3" style="color:#B91C1C;padding:18px;">Lỗi tải danh sách: ' + (err && err.message ? err.message : 'Unknown') + '</td></tr>';
       }
     }
 
@@ -656,7 +599,7 @@ def render_admin_html() -> str:
         name: document.getElementById('name').value.trim(),
         phone: document.getElementById('phone').value.trim(),
         doorPin: document.getElementById('doorPin').value.trim() || '123456',
-        cleanMode: document.getElementById('cleanMode').checked,
+        cleanMode: true,
       };
       const res = await fetch('/api/admin/users', {
         method: 'POST',
@@ -672,7 +615,6 @@ def render_admin_html() -> str:
       showToast('Tạo thành công ' + createdLabel + ' (Token: ' + data.deviceToken + ')', true);
       e.target.reset();
       document.getElementById('doorPin').value = '123456';
-      document.getElementById('cleanMode').checked = true;
       selectedLabel = createdLabel;
       selectedToken = data.deviceToken;
       loadUsers();
