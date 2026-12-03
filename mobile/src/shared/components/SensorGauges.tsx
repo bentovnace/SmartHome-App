@@ -3,12 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import Svg, {
   Circle,
   Defs,
-  G,
   LinearGradient as SvgLinearGradient,
   Path,
-  Rect,
   Stop,
-  Text as SvgText,
 } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/src/hooks/useColors';
@@ -436,7 +433,7 @@ export function HumidityDialGauge({
 }
 
 /**
- * Combined Smoke & Gas Analog Dial + 4-Tier Risk Level Meter
+ * Modern Oklahome Circular Smoke & Gas Monitor Card
  */
 export function SmokeGasGauge({
   smokeLevel,
@@ -457,28 +454,32 @@ export function SmokeGasGauge({
 }) {
   const colors = useColors();
   const peakLevel = Math.max(smokeLevel, gasLevel);
-  const maxSmoke = 500;
-  const clamped = Math.max(0, Math.min(maxSmoke, peakLevel));
-  const needleAngle = 180 + (clamped / maxSmoke) * 180;
-  const cx = 104;
-  const cy = 96;
-  const r = 68;
-  const tip = polarToCartesian(cx, cy, r - 12, needleAngle);
-  const baseLeft = polarToCartesian(cx, cy, 5, needleAngle - 90);
-  const baseRight = polarToCartesian(cx, cy, 5, needleAngle + 90);
+  const maxSmoke = 400;
+  const ratio = Math.min(1, Math.max(0.03, peakLevel / maxSmoke));
+
+  const ringSize = 124;
+  const cx = ringSize / 2;
+  const cy = ringSize / 2;
+  const ringR = 44;
+  const startDeg = 135;
+  const sweepDeg = 270;
+  const activeEndDeg = startDeg + ratio * sweepDeg;
+  const thumb = polarToCartesian(cx, cy, ringR, activeEndDeg);
 
   const tierInfo = sensorFault
-    ? { label: 'LỖI CẢM BIẾN', color: '#D97706' }
+    ? { label: 'LỖI CẢM BIẾN', color: '#D97706', tint: '#FEF3C7', levelIdx: 1 }
     : warmupRemainingSec > 0
-      ? { label: `LÀM NÓNG ${warmupRemainingSec}s`, color: '#0284C7' }
+      ? { label: `LÀM NÓNG ${warmupRemainingSec}s`, color: '#0284C7', tint: '#E0F2FE', levelIdx: 0 }
       : fireAlertActive || peakLevel >= 200 || flameDetected || alarmState === 'ALARM_FIRE' || alarmState === 'ALARM_GAS'
-        ? { label: 'NGUY HIỂM', color: '#EF4444' }
+        ? { label: 'NGUY HIỂM', color: '#EF4444', tint: '#FEE2E2', levelIdx: 2 }
         : peakLevel >= 120 || alarmState === 'WARN'
-          ? { label: 'CẢNH BÁO', color: '#F59E0B' }
-          : { label: 'AN TOÀN', color: '#16A34A' };
+          ? { label: 'CẢNH BÁO', color: '#F59E0B', tint: '#FEF3C7', levelIdx: 1 }
+          : { label: 'AN TOÀN', color: '#0BB5AD', tint: '#E7F8F7', levelIdx: 0 };
 
-  const tierBarRatio = Math.min(1, peakLevel / 400);
-  const markerY = 128 - tierBarRatio * 116;
+  const smokePct = Math.min(100, Math.round((smokeLevel / maxSmoke) * 100));
+  const gasPct = Math.min(100, Math.round((gasLevel / maxSmoke) * 100));
+  const smokeColor = smokeLevel >= 200 ? '#EF4444' : smokeLevel >= 120 ? '#F59E0B' : '#0BB5AD';
+  const gasColor = gasLevel >= 200 ? '#EF4444' : gasLevel >= 120 ? '#F59E0B' : '#0EA5E9';
 
   return (
     <View
@@ -492,106 +493,159 @@ export function SmokeGasGauge({
       ]}
     >
       <View style={styles.cardHeader}>
-        <View style={[styles.badgeIcon, { backgroundColor: fireAlertActive ? '#FEE2E2' : '#DCFCE7' }]}>
+        <View style={[styles.badgeIcon, { backgroundColor: tierInfo.tint }]}>
           <Ionicons
             name={fireAlertActive ? 'flame' : sensorFault ? 'alert-circle' : 'cloud-outline'}
             size={15}
-            color={fireAlertActive ? '#EF4444' : sensorFault ? '#D97706' : '#16A34A'}
+            color={tierInfo.color}
           />
         </View>
         <Text style={[styles.cardTitle, { color: colors.textDark, flex: 1 }]} numberOfLines={1}>
           Khói & Khí Gas
         </Text>
-        <View style={[styles.statusChip, { backgroundColor: tierInfo.color + '20' }]}>
+        <View style={[styles.statusChip, { backgroundColor: tierInfo.tint }]}>
           <Text style={[styles.statusChipText, { color: tierInfo.color }]}>{tierInfo.label}</Text>
         </View>
       </View>
 
-      <View style={styles.gasRow}>
-        <View style={styles.gasDialCol}>
-          <Svg width={208} height={116} viewBox="0 0 208 116">
-            <Path d={describeArc(cx, cy, r, 180, 250)} stroke="#86EFAC" strokeWidth="16" fill="none" />
-            <Path d={describeArc(cx, cy, r, 250, 305)} stroke="#FDE047" strokeWidth="16" fill="none" />
-            <Path d={describeArc(cx, cy, r, 305, 360)} stroke="#FCA5A5" strokeWidth="16" fill="none" />
+      <View style={styles.gasModernRow}>
+        {/* Left: Circular Peak Air Quality Ring */}
+        <View style={{ width: ringSize, height: ringSize, alignItems: 'center', justifyContent: 'center' }}>
+          <Svg width={ringSize} height={ringSize} viewBox={`0 0 ${ringSize} ${ringSize}`}>
+            <Defs>
+              <SvgLinearGradient id="smokeRingGrad" x1="0" y1="1" x2="1" y2="0">
+                <Stop offset="0" stopColor={tierInfo.color} stopOpacity="0.45" />
+                <Stop offset="1" stopColor={tierInfo.color} />
+              </SvgLinearGradient>
+            </Defs>
 
-            {[50, 200, 350].map((tick) => {
-              const ang = 180 + (tick / maxSmoke) * 180;
-              const p1 = polarToCartesian(cx, cy, r - 9, ang);
-              const p2 = polarToCartesian(cx, cy, r - 14, ang);
-              const lbl = polarToCartesian(cx, cy, r - 24, ang);
+            {Array.from({ length: 13 }, (_, idx) => {
+              const ang = startDeg + (idx / 12) * sweepDeg;
+              const dotPos = polarToCartesian(cx, cy, ringR + 10, ang);
               return (
-                <G key={tick}>
-                  <Circle cx={p1.x} cy={p1.y} r="1" fill={colors.textMuted} />
-                  <Circle cx={p2.x} cy={p2.y} r="1" fill={colors.textMuted} />
-                  <SvgText
-                    x={lbl.x}
-                    y={lbl.y + 3}
-                    fontSize="9"
-                    fontWeight="700"
-                    fill={colors.textMuted}
-                    textAnchor="middle"
-                  >
-                    {tick}
-                  </SvgText>
-                </G>
+                <Circle
+                  key={idx}
+                  cx={dotPos.x}
+                  cy={dotPos.y}
+                  r={idx % 6 === 0 ? 1.8 : 1.2}
+                  fill={ang <= activeEndDeg ? tierInfo.color : colors.border}
+                />
               );
             })}
 
+            <Circle cx={cx} cy={cy} r={ringR - 6} fill={tierInfo.tint} />
+
             <Path
-              d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
-              fill={colors.navy}
+              d={describeArc(cx, cy, ringR, startDeg, startDeg + sweepDeg)}
+              stroke={colors.surfaceAlt}
+              strokeWidth={8.5}
+              strokeLinecap="round"
+              fill="none"
             />
-            <Circle cx={cx} cy={cy} r="7" fill={colors.navy} />
-            <Circle cx={cx} cy={cy} r="3" fill="#FFFFFF" />
+
+            <Path
+              d={describeArc(cx, cy, ringR, startDeg, activeEndDeg)}
+              stroke="url(#smokeRingGrad)"
+              strokeWidth={8.5}
+              strokeLinecap="round"
+              fill="none"
+            />
+
+            <Circle
+              cx={thumb.x}
+              cy={thumb.y}
+              r={6.5}
+              fill="#FFFFFF"
+              stroke={tierInfo.color}
+              strokeWidth={3}
+            />
           </Svg>
 
-          <Text style={[styles.gasBigValue, { color: tierInfo.color }]}>{peakLevel} ppm</Text>
-          <Text style={[styles.gasSubLabel, { color: colors.textMuted }]}>
-            Khói: {smokeLevel} ppm • Gas: {gasLevel} ppm
+          <View style={styles.ringCenterOverlay} pointerEvents="none">
+            <Ionicons name="shield-checkmark" size={14} color={tierInfo.color} />
+            <Text
+              style={[styles.ringBigValue, { fontSize: 18, color: colors.textDark }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {peakLevel} ppm
+            </Text>
+          </View>
+        </View>
+
+        {/* Right: Dual Clean Metric Bars (Smoke & Gas) */}
+        <View style={styles.gasBarsCol}>
+          <View style={styles.metricBarBlock}>
+            <View style={styles.metricBarHeader}>
+              <Text style={[styles.metricBarName, { color: colors.textDark }]}>Khói</Text>
+              <Text style={[styles.metricBarValue, { color: smokeColor }]}>{smokeLevel} ppm</Text>
+            </View>
+            <View style={[styles.metricTrack, { backgroundColor: colors.surfaceAlt }]}>
+              <View
+                style={[
+                  styles.metricFill,
+                  { width: `${Math.max(6, smokePct)}%`, backgroundColor: smokeColor },
+                ]}
+              />
+            </View>
+          </View>
+
+          <View style={styles.metricBarBlock}>
+            <View style={styles.metricBarHeader}>
+              <Text style={[styles.metricBarName, { color: colors.textDark }]}>Khí Gas</Text>
+              <Text style={[styles.metricBarValue, { color: gasColor }]}>{gasLevel} ppm</Text>
+            </View>
+            <View style={[styles.metricTrack, { backgroundColor: colors.surfaceAlt }]}>
+              <View
+                style={[
+                  styles.metricFill,
+                  { width: `${Math.max(6, gasPct)}%`, backgroundColor: gasColor },
+                ]}
+              />
+            </View>
+          </View>
+
+          <Text style={[styles.gasThresholdNote, { color: colors.textMuted }]} numberOfLines={1}>
+            Cảnh báo ≥120 • Báo động ≥200 ppm
           </Text>
         </View>
+      </View>
 
-        <View style={styles.tierBarCol}>
-          <Svg width={108} height={144} viewBox="0 0 108 144">
-            <Rect x="38" y="10" width="16" height="30" fill="#EF4444" rx="3" />
-            <Rect x="38" y="40" width="16" height="30" fill="#F59E0B" />
-            <Rect x="38" y="70" width="16" height="30" fill="#0EA5E9" />
-            <Rect x="38" y="100" width="16" height="30" fill="#22C55E" rx="3" />
-
-            <SvgText x="2" y="28" fontSize="8.5" fontWeight="800" fill="#EF4444">
-              NGUY
-            </SvgText>
-            <SvgText x="2" y="58" fontSize="8.5" fontWeight="800" fill="#D97706">
-              CAO
-            </SvgText>
-            <SvgText x="2" y="88" fontSize="8.5" fontWeight="800" fill="#0284C7">
-              VỪA
-            </SvgText>
-            <SvgText x="2" y="118" fontSize="8.5" fontWeight="800" fill="#16A34A">
-              THẤP
-            </SvgText>
-
-            <Rect x="34" y={markerY - 1} width="36" height="2" fill={colors.navy} />
-            <Circle
-              cx="84"
-              cy={markerY}
-              r="14"
-              fill={colors.surface}
-              stroke={tierInfo.color}
-              strokeWidth="2.5"
-            />
-            <SvgText
-              x="84"
-              y={markerY + 3.5}
-              fontSize="9"
-              fontWeight="800"
-              fill={colors.textDark}
-              textAnchor="middle"
+      {/* Bottom 3-Tier Status Strip */}
+      <View style={styles.tierPillsRow}>
+        {(
+          [
+            { idx: 0, label: 'An toàn <120', color: '#0BB5AD', tint: '#E7F8F7' },
+            { idx: 1, label: 'Cảnh báo ≥120', color: '#F59E0B', tint: '#FEF3C7' },
+            { idx: 2, label: 'Nguy hiểm ≥200', color: '#EF4444', tint: '#FEE2E2' },
+          ] as const
+        ).map((tier) => {
+          const active = tierInfo.levelIdx === tier.idx;
+          return (
+            <View
+              key={tier.idx}
+              style={[
+                styles.tierPill,
+                {
+                  backgroundColor: active ? tier.tint : colors.surfaceAlt,
+                  borderColor: active ? tier.color + '66' : 'transparent',
+                },
+              ]}
             >
-              {peakLevel}
-            </SvgText>
-          </Svg>
-        </View>
+              <View style={[styles.tierPillDot, { backgroundColor: tier.color }]} />
+              <Text
+                style={[
+                  styles.tierPillText,
+                  { color: active ? tier.color : colors.textMuted, fontWeight: active ? '800' : '600' },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {tier.label}
+              </Text>
+            </View>
+          );
+        })}
       </View>
     </View>
   );
@@ -717,27 +771,67 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
   },
-  gasRow: {
+  gasModernRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  gasBarsCol: {
+    flex: 1,
+    gap: 10,
+  },
+  metricBarBlock: {
+    gap: 4,
+  },
+  metricBarHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  gasDialCol: {
-    flex: 1,
-    alignItems: 'center',
+  metricBarName: {
+    fontSize: 12.5,
+    fontWeight: '700',
   },
-  gasBigValue: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginTop: -4,
+  metricBarValue: {
+    fontSize: 13,
+    fontWeight: '800',
   },
-  gasSubLabel: {
-    fontSize: 11,
+  metricTrack: {
+    height: 8,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  metricFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  gasThresholdNote: {
+    fontSize: 10.5,
     fontWeight: '600',
-    marginTop: 2,
   },
-  tierBarCol: {
-    width: 108,
+  tierPillsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 12,
+  },
+  tierPill: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  tierPillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  tierPillText: {
+    fontSize: 10,
   },
 });
