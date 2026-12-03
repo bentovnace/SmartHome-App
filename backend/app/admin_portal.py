@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 def render_admin_html() -> str:
-    return """<!DOCTYPE html>
+    return r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -424,7 +424,7 @@ def render_admin_html() -> str:
             </div>
             <div class="field">
               <label>Mã PIN cửa</label>
-              <input id="doorPin" type="text" value="123456" pattern="\\d{4,6}" />
+              <input id="doorPin" type="text" value="123456" pattern="\d{4,6}" />
             </div>
           </div>
 
@@ -526,11 +526,12 @@ def render_admin_html() -> str:
       selectedLabel = label;
       selectedToken = token || 'sh_user1_hw_token';
       document.getElementById('snippetTitle').textContent = 'Lệnh cURL đẩy telemetry thật vào: ' + selectedLabel;
-      document.getElementById('curlPreview').textContent =
-        'curl -X POST "' + window.location.origin + '/api/iot/telemetry" \\\\\\n' +
-        '  -H "Content-Type: application/json" \\\\\\n' +
-        '  -H "x-device-token: ' + selectedToken + '" \\\\\\n' +
-        '  -d \'{"temperature": 29.4, "humidity": 61.2, "gasLevel": 18, "smokeLevel": 15}\'';
+      document.getElementById('curlPreview').textContent = [
+        'curl -X POST "' + window.location.origin + '/api/iot/telemetry" \\',
+        '  -H "Content-Type: application/json" \\',
+        '  -H "x-device-token: ' + selectedToken + '" \\',
+        '  -d \'{"temperature": 29.4, "humidity": 61.2, "gasLevel": 18, "smokeLevel": 15}\''
+      ].join('\n');
       renderUsers();
     }
 
@@ -599,21 +600,27 @@ def render_admin_html() -> str:
     }
 
     async function loadUsers() {
-      const res = await fetch('/api/admin/users');
-      const data = await res.json();
-      allUsers = data.users || [];
+      try {
+        const res = await fetch('/api/admin/users');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        allUsers = data.users || [];
 
-      document.getElementById('kpiTotal').textContent = allUsers.length;
-      document.getElementById('kpiClean').textContent = allUsers.filter(u => u.dataMode === 'clean').length;
-      document.getElementById('kpiHw').textContent = allUsers.filter(u => u.hardwareSeen).length;
-      document.getElementById('kpiDevices').textContent = allUsers.reduce((s, u) => s + (u.deviceCount || 0), 0);
+        document.getElementById('kpiTotal').textContent = allUsers.length;
+        document.getElementById('kpiClean').textContent = allUsers.filter(u => u.dataMode === 'clean').length;
+        document.getElementById('kpiHw').textContent = allUsers.filter(u => u.hardwareSeen).length;
+        document.getElementById('kpiDevices').textContent = allUsers.reduce((s, u) => s + (u.deviceCount || 0), 0);
 
-      const user1 = allUsers.find(u => u.username === 'user1') || allUsers[0];
-      if (user1 && !allUsers.some(u => u.deviceToken === selectedToken)) {
-        selectedLabel = user1.username || user1.email;
-        selectedToken = user1.deviceToken || 'sh_user1_hw_token';
+        const user1 = allUsers.find(u => u.username === 'user1') || allUsers[0];
+        if (user1 && !allUsers.some(u => u.deviceToken === selectedToken)) {
+          selectedLabel = user1.username || user1.email;
+          selectedToken = user1.deviceToken || 'sh_user1_hw_token';
+        }
+        updateSnippet(selectedLabel, selectedToken);
+      } catch (err) {
+        document.getElementById('usersBody').innerHTML =
+          '<tr><td colspan="5" style="color:#B91C1C;padding:18px;">Lỗi tải danh sách: ' + (err && err.message ? err.message : 'Unknown') + '</td></tr>';
       }
-      updateSnippet(selectedLabel, selectedToken);
     }
 
     async function rotateToken(id) {
