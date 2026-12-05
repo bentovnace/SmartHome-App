@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { NativeModules, Platform, Vibration } from 'react-native';
 
-export const FIRE_ALERT_CHANNEL_ID = 'fire-alerts';
+export const FIRE_ALERT_CHANNEL_ID = 'fire-alerts-v2';
+const FIRE_VIBRATION_PATTERN = [0, 600, 250, 600, 250, 600];
 
 let handlerConfigured = false;
 
@@ -29,13 +30,48 @@ export async function setupAndroidFireChannel(): Promise<void> {
     await Notifications.setNotificationChannelAsync(FIRE_ALERT_CHANNEL_ID, {
       name: 'Cảnh báo cháy khẩn cấp',
       importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 400, 200, 400],
+      enableVibrate: true,
+      enableLights: true,
+      vibrationPattern: FIRE_VIBRATION_PATTERN,
       lightColor: '#EF4444',
       sound: 'default',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      audioAttributes: {
+        usage: Notifications.AndroidAudioUsage.ALARM,
+        contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+      },
       bypassDnd: true,
     });
   } catch {
     // Ignore channel setup errors on unsupported runtimes
+  }
+}
+
+export function startFireAlarmFeedback(): void {
+  if (Platform.OS === 'web') return;
+  try {
+    Vibration.vibrate(FIRE_VIBRATION_PATTERN, true);
+  } catch {
+    // Ignore vibration errors
+  }
+  try {
+    (NativeModules.AlarmSound as { startAlarm?: () => void } | undefined)?.startAlarm?.();
+  } catch {
+    // Ignore native audio errors
+  }
+}
+
+export function stopFireAlarmFeedback(): void {
+  if (Platform.OS === 'web') return;
+  try {
+    Vibration.cancel();
+  } catch {
+    // Ignore vibration cancel errors
+  }
+  try {
+    (NativeModules.AlarmSound as { stopAlarm?: () => void } | undefined)?.stopAlarm?.();
+  } catch {
+    // Ignore native audio stop errors
   }
 }
 
@@ -97,10 +133,11 @@ export async function presentLocalFireNotification(
         title,
         body,
         sound: 'default',
+        vibrate: FIRE_VIBRATION_PATTERN,
         priority: Notifications.AndroidNotificationPriority.MAX,
         data: data ?? { type: 'fire_alert' },
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? { channelId: FIRE_ALERT_CHANNEL_ID } : null,
     });
   } catch {
     // Ignore local notification errors

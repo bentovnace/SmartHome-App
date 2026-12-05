@@ -9,11 +9,14 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState } from 'react-native';
 import i18n from '@/src/config/i18n';
 import {
   configureForegroundNotifications,
   presentLocalFireNotification,
   registerForPushNotificationsAsync,
+  startFireAlarmFeedback,
+  stopFireAlarmFeedback,
 } from '@/src/services/pushNotifications';
 import { createMockSnapshot, DEMO_USER } from '@/src/services/mockData';
 import {
@@ -199,10 +202,23 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
   const lastEspFireForwardedRef = useRef<boolean>(false);
   const lastSyncedPushTokenRef = useRef<string | null>(null);
   const pushEnabledRef = useRef<boolean>(true);
+  const prevFireActiveRef = useRef<boolean>(false);
+  const lastNotifiedAlertIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     pushEnabledRef.current = user?.pushEnabled ?? true;
   }, [user?.pushEnabled]);
+
+  useEffect(() => {
+    if (!hydrated || !user || !sensors.fireAlertActive || sensors.buzzerMuted) {
+      stopFireAlarmFeedback();
+      return;
+    }
+    startFireAlarmFeedback();
+    return () => {
+      stopFireAlarmFeedback();
+    };
+  }, [hydrated, sensors.buzzerMuted, sensors.fireAlertActive, user]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -223,17 +239,55 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     ].slice(0, 100));
   }, []);
 
-  const applySnapshot = useCallback((snapshot: SmartHomeSnapshot) => {
-    setDevices(snapshot.devices);
-    setDoorLock(snapshot.doorLock);
-    setSensors(snapshot.sensors);
-    setTelemetryHistory(snapshot.telemetryHistory);
-    setAlerts(snapshot.alerts);
-    if (Array.isArray(snapshot.eventLog)) setEventLog(snapshot.eventLog);
-    if (snapshot.hardware) setHardware(snapshot.hardware);
-    if (Array.isArray(snapshot.widgets)) setWidgets(snapshot.widgets);
-    if (Array.isArray(snapshot.automationRules)) setAutomationRules(snapshot.automationRules);
-  }, []);
+  const notifyFireIfTransitioned = useCallback(
+    (nextSensors: SensorSnapshot, alertRecord?: FireAlertRecord) => {
+      if (!nextSensors.fireAlertActive) {
+        prevFireActiveRef.current = false;
+        return;
+      }
+      const alertId = alertRecord?.id ?? null;
+      const isNewTransition = !prevFireActiveRef.current;
+      const isNewAlertId = alertId !== null && alertId !== lastNotifiedAlertIdRef.current;
+      if (!isNewTransition && !isNewAlertId) {
+        return;
+      }
+      prevFireActiveRef.current = true;
+      if (alertId) {
+        lastNotifiedAlertIdRef.current = alertId;
+      }
+      const msg =
+        alertRecord?.message ||
+        (nextSensors.alarmState === 'ALARM_GAS'
+          ? `Rò rỉ khí Gas (${nextSensors.gasLevel} ppm)`
+          : `Cảnh báo cháy (${nextSensors.temperature.toFixed(1)}°C • Khói ${nextSensors.smokeLevel})`);
+      showToast(msg, 'error');
+      if (pushEnabledRef.current) {
+        presentLocalFireNotification(
+          '[KHẨN CẤP] Cảnh báo cháy SmartHome',
+          `${msg} (${nextSensors.temperature.toFixed(1)}°C • Khói ${nextSensors.smokeLevel})`,
+          { type: 'fire_alert', alertId: alertId ?? 'snapshot' },
+        ).catch(() => {});
+      }
+    },
+    [showToast],
+  );
+
+  const applySnapshot = useCallback(
+    (snapshot: SmartHomeSnapshot) => {
+      setDevices(snapshot.devices);
+      setDoorLock(snapshot.doorLock);
+      setSensors(snapshot.sensors);
+      setTelemetryHistory(snapshot.telemetryHistory);
+      setAlerts(snapshot.alerts);
+      if (Array.isArray(snapshot.eventLog)) setEventLog(snapshot.eventLog);
+      if (snapshot.hardware) setHardware(snapshot.hardware);
+      if (Array.isArray(snapshot.widgets)) setWidgets(snapshot.widgets);
+      if (Array.isArray(snapshot.automationRules)) setAutomationRules(snapshot.automationRules);
+      const activeAlert = snapshot.alerts.find((a) => !a.resolved && a.type !== 'safe');
+      notifyFireIfTransitioned(snapshot.sensors, activeAlert);
+    },
+    [notifyFireIfTransitioned],
+  );
 
   // Hydrate persisted preferences & auth session
   useEffect(() => {
@@ -414,6 +468,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
               if (Array.isArray(payload.history)) {
                 setTelemetryHistory(payload.history);
               }
+              notifyFireIfTransitioned(payload.sensors);
             } else if (msg.event === 'device_updated') {
               const updated = msg.data as SmartDevice;
               setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
@@ -436,6 +491,8 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
               setAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)]);
               if (alert.type !== 'safe') {
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+                lastNotifiedAlertIdRef.current = alert.id;
+                prevFireActiveRef.current = true;
                 showToast(alert.message, 'error');
                 if (pushEnabledRef.current) {
                   presentLocalFireNotification(
@@ -451,6 +508,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
                 alerts: FireAlertRecord[];
                 eventLog?: SystemEventRecord[];
               };
+              prevFireActiveRef.current = false;
               setSensors(payload.sensors);
               setAlerts(payload.alerts);
               if (Array.isArray(payload.eventLog)) setEventLog(payload.eventLog);
@@ -482,7 +540,25 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [applySnapshot, backendUrl, connectionMode, hydrated, refreshSnapshot, showToast, token, user]);
+  }, [applySnapshot, backendUrl, connectionMode, hydrated, notifyFireIfTransitioned, refreshSnapshot, showToast, token, user]);
+
+  // Fallback HTTP sync & foreground resume refresh in Backend mode so alarms never drop when WS stalls
+  useEffect(() => {
+    if (!hydrated || !user || connectionMode !== 'backend') return;
+    const intervalMs = wsConnected ? 10000 : 4000;
+    const pollTimer = setInterval(() => {
+      refreshSnapshot();
+    }, intervalMs);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshSnapshot();
+      }
+    });
+    return () => {
+      clearInterval(pollTimer);
+      sub.remove();
+    };
+  }, [connectionMode, hydrated, refreshSnapshot, user, wsConnected]);
 
   // 1-second local clock tick for offline (>60s) detection & door countdown timers
   useEffect(() => {
