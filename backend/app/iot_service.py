@@ -52,6 +52,11 @@ class IotService:
         except Exception:
             return False
 
+    def has_hardware_link(self, user_id: str | None = None) -> bool:
+        state = self._workspace(user_id)
+        sensors = state.get('sensors', {})
+        return sensors.get('source') == 'hardware' and bool(sensors.get('lastHardwareSeenAt'))
+
     def register_command_waiter(self, cmd_id: str) -> asyncio.Future[str]:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[str] = loop.create_future()

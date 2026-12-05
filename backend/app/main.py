@@ -520,7 +520,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             if source == 'APP':
                 if not enqueue_unlock_pin:
                     raise HTTPException(status_code=400, detail='Mở cửa từ app bắt buộc phải nhập mã PIN cửa.')
-                if iot_service.is_hardware_online(uid) and re.fullmatch(r'\d{4,6}', enqueue_unlock_pin):
+                if iot_service.has_hardware_link(uid) and re.fullmatch(r'\d{4,6}', enqueue_unlock_pin):
                     pulse_sec = int(lock.get('pulseSeconds', 3))
                     cmd = iot_service.enqueue_hardware_command(
                         'DOOR',
@@ -614,7 +614,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
             iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa (băm có salt)', user_id=uid)
             store.save()
-        elif iot_service.is_hardware_online(uid):
+        elif iot_service.has_hardware_link(uid):
             cmd = iot_service.enqueue_hardware_command(
                 'SETPIN',
                 {'oldPin': body.currentPin, 'newPin': body.newPin},
