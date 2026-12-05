@@ -164,6 +164,9 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         return {
             'status': 'ok',
             'service': 'smarthome-python-backend',
+            'storage': store.storage_backend,
+            'mongoDb': store.mongo_db_name or None,
+            'mongoCollection': store.mongo_collection_name or None,
             'simulatorEnabled': iot_service.simulator_enabled,
             'timestamp': now_iso(),
         }

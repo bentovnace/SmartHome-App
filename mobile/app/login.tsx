@@ -155,6 +155,28 @@ export default function LoginScreen() {
               )}
             </TouchableOpacity>
 
+            {!isSignUp && (
+              <TouchableOpacity
+                style={[
+                  styles.quickFillBtn,
+                  {
+                    backgroundColor: colors.primaryLight,
+                    borderColor: colors.primary + '55',
+                  },
+                ]}
+                onPress={() => {
+                  setEmail('user1');
+                  setPassword('123456');
+                }}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="hardware-chip-outline" size={16} color={colors.primary} />
+                <Text style={[styles.quickFillText, { color: colors.primary }]}>
+                  Điền sẵn user1 (Phần cứng STM32 + ESP8266)
+                </Text>
+              </TouchableOpacity>
+            )}
+
             <View style={styles.switchRow}>
               <Text style={[styles.switchLabel, { color: colors.textMuted }]}>
                 {isSignUp ? t('auth.hasAccount') : t('auth.noAccount')}
@@ -262,6 +284,21 @@ const styles = StyleSheet.create({
   submitText: {
     color: '#FFFFFF',
     fontSize: 16,
+    fontWeight: '700',
+  },
+  quickFillBtn: {
+    marginTop: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  quickFillText: {
+    fontSize: 12.5,
     fontWeight: '700',
   },
   switchRow: {

@@ -12,3 +12,7 @@ services:
         value: 3.11.9
       - key: JWT_SECRET
         generateValue: true
+      - key: MONGODB_DB
+        value: smarthome_db
+      - key: MONGODB_COLLECTION
+        value: smarthome_state

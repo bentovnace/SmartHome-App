@@ -276,8 +276,8 @@ def create_user1_record(now: str | None = None) -> tuple[dict[str, Any], dict[st
         'alertEmail': 'user1@smarthome.vn',
         'smsEnabled': False,
         'emailEnabled': True,
-        'messengerPsid': '',
-        'messengerEnabled': False,
+        'messengerPsid': '40571478702466906',
+        'messengerEnabled': True,
         'pushEnabled': True,
         'expoPushTokens': [],
         'dataMode': 'clean',
@@ -542,62 +542,116 @@ def create_seed_database() -> dict[str, Any]:
 
 
 class JsonStore:
-    def __init__(self, file_path: str | Path | None = None) -> None:
+    """State store supporting MongoDB Atlas persistence with local JSON fallback."""
+
+    def __init__(
+        self,
+        file_path: str | Path | None = None,
+        mongo_uri: str | None = None,
+        mongo_db: str | None = None,
+        mongo_collection: str | None = None,
+    ) -> None:
         default_path = Path.cwd() / 'data' / 'db.json'
         self.file_path = Path(file_path) if file_path else default_path
+        self._collection: Any = None
+        self.mongo_db_name = ''
+        self.mongo_collection_name = ''
+        self.storage_backend = 'json'
+
+        # Keep explicit test file paths completely isolated from MongoDB.
+        resolved_uri = (
+            ''
+            if file_path is not None
+            else (mongo_uri if mongo_uri is not None else os.getenv('MONGODB_URI', '').strip())
+        )
+        if resolved_uri:
+            from pymongo import MongoClient
+
+            self.mongo_db_name = (
+                (mongo_db or os.getenv('MONGODB_DB', 'smarthome_db')).strip() or 'smarthome_db'
+            )
+            self.mongo_collection_name = (
+                (mongo_collection or os.getenv('MONGODB_COLLECTION', 'smarthome_state')).strip()
+                or 'smarthome_state'
+            )
+            client: Any = MongoClient(resolved_uri, serverSelectionTimeoutMS=8000)
+            self._collection = client[self.mongo_db_name][self.mongo_collection_name]
+            self.storage_backend = 'mongodb'
+
         self.data = self._load_or_seed()
 
+    @staticmethod
+    def _normalize_loaded_state(parsed: dict[str, Any]) -> bool:
+        """Apply incremental defaults and ensure user1 matches hardware kit config."""
+        seeded = create_seed_database()
+        dirty = False
+        for key in ('hardware', 'widgets', 'automationRules', 'eventLog', 'queuedCommands'):
+            if key not in parsed:
+                parsed[key] = seeded[key]
+                dirty = True
+        if 'workspaces' not in parsed or not isinstance(parsed.get('workspaces'), dict):
+            parsed['workspaces'] = {}
+            dirty = True
+        if isinstance(parsed.get('doorLock'), dict):
+            for k, v in seeded['doorLock'].items():
+                parsed['doorLock'].setdefault(k, v)
+        if isinstance(parsed.get('sensors'), dict):
+            for k, v in seeded['sensors'].items():
+                parsed['sensors'].setdefault(k, v)
+        for u in parsed.get('users', []):
+            if isinstance(u, dict):
+                u.setdefault('messengerPsid', '')
+                u.setdefault('messengerEnabled', False)
+                u.setdefault('pushEnabled', True)
+                u.setdefault('expoPushTokens', [])
+                if u.get('id') == 'user-1' and not u.get('messengerPsid'):
+                    u['messengerPsid'] = '40571478702466906'
+                    u['messengerEnabled'] = True
+                    dirty = True
+        if not any(
+            u.get('id') == 'user-1' or u.get('username') == 'user1'
+            for u in parsed['users']
+        ):
+            user1, user1_ws = create_user1_record()
+            parsed['users'].append(user1)
+            parsed['workspaces'][user1['id']] = user1_ws
+            dirty = True
+        else:
+            u1_ws = parsed.get('workspaces', {}).get('user-1')
+            if isinstance(u1_ws, dict) and (
+                not u1_ws.get('devices')
+                and not u1_ws.get('widgets')
+                and u1_ws.get('sensors', {}).get('lastHardwareSeenAt') is None
+            ):
+                _, fresh_u1_ws = create_user1_record()
+                u1_ws['devices'] = fresh_u1_ws['devices']
+                u1_ws['widgets'] = fresh_u1_ws['widgets']
+                if not u1_ws.get('automationRules'):
+                    u1_ws['automationRules'] = fresh_u1_ws['automationRules']
+                u1_ws['hardware'] = {**u1_ws.get('hardware', {}), **fresh_u1_ws['hardware']}
+                if u1_ws.get('doorLock', {}).get('lastActionBy') == 'Chưa mở lần nào':
+                    u1_ws['doorLock'] = fresh_u1_ws['doorLock']
+                dirty = True
+        return dirty
+
     def _load_or_seed(self) -> dict[str, Any]:
+        if self._collection is not None:
+            doc = self._collection.find_one({'_id': 'primary'})
+            if isinstance(doc, dict):
+                doc.pop('_id', None)
+                if 'users' in doc and 'devices' in doc:
+                    if self._normalize_loaded_state(doc):
+                        self._persist(doc)
+                    return doc
+            seeded = create_seed_database()
+            self._persist(seeded)
+            return seeded
+
         if self.file_path.exists():
             try:
                 parsed = json.loads(self.file_path.read_text(encoding='utf-8'))
                 if isinstance(parsed, dict) and 'users' in parsed and 'devices' in parsed:
-                    seeded = create_seed_database()
-                    dirty = False
-                    for key in ('hardware', 'widgets', 'automationRules', 'eventLog', 'queuedCommands'):
-                        if key not in parsed:
-                            parsed[key] = seeded[key]
-                            dirty = True
-                    if 'workspaces' not in parsed or not isinstance(parsed.get('workspaces'), dict):
-                        parsed['workspaces'] = {}
-                        dirty = True
-                    if isinstance(parsed.get('doorLock'), dict):
-                        for k, v in seeded['doorLock'].items():
-                            parsed['doorLock'].setdefault(k, v)
-                    if isinstance(parsed.get('sensors'), dict):
-                        for k, v in seeded['sensors'].items():
-                            parsed['sensors'].setdefault(k, v)
-                    for u in parsed.get('users', []):
-                        if isinstance(u, dict):
-                            u.setdefault('messengerPsid', '')
-                            u.setdefault('messengerEnabled', False)
-                            u.setdefault('pushEnabled', True)
-                            u.setdefault('expoPushTokens', [])
-                    if not any(
-                        u.get('id') == 'user-1' or u.get('username') == 'user1'
-                        for u in parsed['users']
-                    ):
-                        user1, user1_ws = create_user1_record()
-                        parsed['users'].append(user1)
-                        parsed['workspaces'][user1['id']] = user1_ws
-                        dirty = True
-                    else:
-                        u1_ws = parsed.get('workspaces', {}).get('user-1')
-                        if isinstance(u1_ws, dict) and (
-                            not u1_ws.get('devices')
-                            and not u1_ws.get('widgets')
-                            and u1_ws.get('sensors', {}).get('lastHardwareSeenAt') is None
-                        ):
-                            _, fresh_u1_ws = create_user1_record()
-                            u1_ws['devices'] = fresh_u1_ws['devices']
-                            u1_ws['widgets'] = fresh_u1_ws['widgets']
-                            if not u1_ws.get('automationRules'):
-                                u1_ws['automationRules'] = fresh_u1_ws['automationRules']
-                            u1_ws['hardware'] = {**u1_ws.get('hardware', {}), **fresh_u1_ws['hardware']}
-                            if u1_ws.get('doorLock', {}).get('lastActionBy') == 'Chưa mở lần nào':
-                                u1_ws['doorLock'] = fresh_u1_ws['doorLock']
-                            dirty = True
-                    if dirty:
+                    if self._normalize_loaded_state(parsed):
                         self._persist(parsed)
                     return parsed
             except Exception:
@@ -606,14 +660,24 @@ class JsonStore:
         self._persist(seeded)
         return seeded
 
-    def _persist(self, payload: dict[str, Any]) -> None:
+    def _persist(self, payload: dict[str, Any], sync_remote: bool = True) -> None:
+        if self._collection is not None:
+            if not sync_remote:
+                return
+            clean_payload = {k: v for k, v in payload.items() if k != '_id'}
+            self._collection.replace_one(
+                {'_id': 'primary'},
+                {'_id': 'primary', **clean_payload},
+                upsert=True,
+            )
+            return
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = Path(f'{self.file_path}.tmp')
         tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
         os.replace(tmp_path, self.file_path)
 
-    def save(self) -> None:
-        self._persist(self.data)
+    def save(self, sync_remote: bool = True) -> None:
+        self._persist(self.data, sync_remote=sync_remote)
 
     def find_user(self, identifier: str) -> dict[str, Any] | None:
         norm = identifier.strip().lower()

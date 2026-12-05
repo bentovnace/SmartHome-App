@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
+
+# Isolate pytest collection & fixtures from any MONGODB_URI in local backend/.env
+os.environ['MONGODB_URI'] = ''
 
 from app.main import create_app
 
@@ -317,6 +321,8 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     # 2. user1 login by short username works & has hardware-matched defaults without mock telemetry
     u1_login = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'})
     assert u1_login.status_code == 200
+    assert u1_login.json()['user']['messengerPsid'] == '40571478702466906'
+    assert u1_login.json()['user']['messengerEnabled'] is True
     u1_token = u1_login.json()['token']
     u1_headers = {'Authorization': f'Bearer {u1_token}'}
 
@@ -392,7 +398,11 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     assert client.delete(f'/api/admin/users/{created_id}').status_code == 200
 
 
-def test_user1_stm32_esp8266_full_integration(client: TestClient) -> None:
+def test_user1_stm32_esp8266_full_integration(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv('MESSENGER_PAGE_ACCESS_TOKEN', raising=False)
     u1_token = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'}).json()['token']
     u1_headers = {'Authorization': f'Bearer {u1_token}'}
     hw_headers = {'x-device-token': 'sh_user1_hw_token'}
@@ -547,3 +557,71 @@ def test_messenger_and_push_notifications_dispatch(
     assert 'm_test_123' in receipts2['messenger']['detail']
     assert any('graph.facebook.com/v21.0/me/messages' in u for u in posted_urls)
     assert any('exp.host' in u for u in posted_urls)
+
+
+def test_mongodb_store_persistence_and_migration(monkeypatch: pytest.MonkeyPatch) -> None:
+    import copy
+    import pymongo
+    from app.store import JsonStore
+
+    fake_collections: dict[str, dict[str, dict]] = {}
+
+    class FakeCollection:
+        def __init__(self, key: str) -> None:
+            self._docs = fake_collections.setdefault(key, {})
+
+        def find_one(self, flt: dict):
+            doc = self._docs.get(flt.get('_id'))
+            return copy.deepcopy(doc) if isinstance(doc, dict) else None
+
+        def replace_one(self, flt: dict, payload: dict, upsert: bool = False):
+            if upsert or flt.get('_id') in self._docs:
+                self._docs[flt['_id']] = copy.deepcopy(payload)
+
+    class FakeClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def __getitem__(self, db_name: str):
+            class FakeDb:
+                def __getitem__(_self, coll_name: str):
+                    return FakeCollection(f'{db_name}.{coll_name}')
+
+            return FakeDb()
+
+    monkeypatch.setattr(pymongo, 'MongoClient', FakeClient)
+
+    store1 = JsonStore(
+        file_path=None,
+        mongo_uri='mongodb+srv://user:pass@cluster.example.net/',
+        mongo_db='smarthome_db',
+        mongo_collection='smarthome_state',
+    )
+    assert store1.storage_backend == 'mongodb'
+    assert store1.mongo_db_name == 'smarthome_db'
+    assert store1.mongo_collection_name == 'smarthome_state'
+    u1 = store1.find_user('user1')
+    assert u1 is not None
+    assert u1['messengerPsid'] == '40571478702466906'
+    assert u1['messengerEnabled'] is True
+
+    # Simulator-only non-remote save skips remote write; normal save persists to MongoDB
+    u1['name'] = 'Nhà User 1'
+    store1.save(sync_remote=False)
+    store_reloaded_before = JsonStore(
+        file_path=None,
+        mongo_uri='mongodb+srv://user:pass@cluster.example.net/',
+        mongo_db='smarthome_db',
+        mongo_collection='smarthome_state',
+    )
+    assert store_reloaded_before.find_user('user1')['name'] == 'user1'
+
+    store1.find_user('user1')['name'] = 'Nhà User 1'
+    store1.save()
+    store2 = JsonStore(
+        file_path=None,
+        mongo_uri='mongodb+srv://user:pass@cluster.example.net/',
+        mongo_db='smarthome_db',
+        mongo_collection='smarthome_state',
+    )
+    assert store2.find_user('user1')['name'] == 'Nhà User 1'

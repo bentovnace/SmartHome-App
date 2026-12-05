@@ -335,7 +335,7 @@ class IotService:
 
         state['sensors'] = next_sensors
         self._append_history(next_sensors, user_id='user-demo-1')
-        self.store.save()
+        self.store.save(sync_remote=False)
         await self.broadcast(
             'telemetry',
             {'sensors': next_sensors, 'history': state['telemetryHistory']},
