@@ -1190,7 +1190,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       setSensors(res.sensors);
       setAlerts(res.alerts);
       if (Array.isArray(res.eventLog)) setEventLog(res.eventLog);
-      showToast('Đã đưa hệ thống về trạng thái AN TOÀN', 'success');
+      showToast('Đã đưa hệ thống về trạng thái AN TOÀN (tạm tắt thông báo 30 phút)', 'success');
       return;
     }
 
@@ -1199,6 +1199,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     }
 
     const now = new Date().toISOString();
+    const suppressUntil = Date.now() / 1000 + 30 * 60;
     setSensors((prev) => ({
       ...prev,
       temperature: 27.6,
@@ -1211,13 +1212,14 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       buzzerMuted: false,
       sensorFault: false,
       sensorFaultDetail: '',
+      alertSuppressedUntil: suppressUntil,
       updatedAt: now,
     }));
     setAlerts((prev) =>
       prev.map((a) => (a.resolved ? a : { ...a, resolved: true, resolvedAt: now })),
     );
-    appendLocalEvent('SAFE', 'SYSTEM', 'Hệ thống trở về AN TOÀN');
-    showToast('Hệ thống đã an toàn', 'success');
+    appendLocalEvent('SAFE', 'SYSTEM', 'Đặt hệ thống về AN TOÀN — Tạm tắt thông báo trong 30 phút');
+    showToast('Hệ thống đã an toàn (tạm tắt thông báo 30 phút)', 'success');
   }, [appendLocalEvent, backendUrl, connectionMode, esp8266Url, showToast, token]);
 
   const configureConnection = useCallback(

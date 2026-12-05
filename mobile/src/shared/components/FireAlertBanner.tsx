@@ -15,11 +15,30 @@ export function FireAlertBanner() {
   const hasWarmup = (sensors.warmupRemainingSec ?? 0) > 0;
   const hasFault = Boolean(sensors.sensorFault) || sensors.alarmState === 'FAULT';
   const hasAlarm = Boolean(sensors.fireAlertActive);
+  const suppressRemainMin =
+    sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
+      ? Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))
+      : 0;
 
-  if (!isKitOffline && !hasAlarm && !hasFault && !hasWarmup) return null;
+  if (!isKitOffline && !hasAlarm && !hasFault && !hasWarmup && suppressRemainMin <= 0) return null;
 
   return (
     <View style={{ gap: 8, marginBottom: 12 }}>
+      {suppressRemainMin > 0 && !hasAlarm && (
+        <View style={[styles.banner, { backgroundColor: '#0F766E', marginBottom: 0 }]}>
+          <View style={styles.left}>
+            <View style={styles.iconBox}>
+              <Ionicons name="notifications-off-outline" size={20} color="#0F766E" />
+            </View>
+            <View style={styles.textCol}>
+              <Text style={styles.title}>ĐÃ ĐẶT VỀ AN TOÀN (CÒN {suppressRemainMin} PHÚT)</Text>
+              <Text style={styles.subtitle}>
+                Đang tạm tắt tất cả thông báo & báo động dù cảm biến còn vượt ngưỡng.
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
       {isKitOffline && (
         <View style={[styles.banner, { backgroundColor: '#B45309', marginBottom: 0 }]}>
           <View style={styles.left}>

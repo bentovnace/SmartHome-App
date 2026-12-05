@@ -625,3 +625,109 @@ def test_mongodb_store_persistence_and_migration(monkeypatch: pytest.MonkeyPatch
         mongo_collection='smarthome_state',
     )
     assert store2.find_user('user1')['name'] == 'Nhà User 1'
+
+
+def test_hardware_pin_sync_and_30m_safe_suppression(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    monkeypatch.delenv('MESSENGER_PAGE_ACCESS_TOKEN', raising=False)
+    u1_token = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'}).json()['token']
+    u1_headers = {'Authorization': f'Bearer {u1_token}'}
+    hw_headers = {'x-device-token': 'sh_user1_hw_token'}
+
+    # Bring hardware online for user1 with safe baseline readings
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:312,663,20,25,0'})
+
+    # Hardware EEPROM already has 4321 while backend started with 1234
+    stop_poll = threading.Event()
+
+    def esp_worker() -> None:
+        while not stop_poll.is_set():
+            cmds = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+            if cmds:
+                results = []
+                for c in cmds:
+                    uart = c.get('uartLine', '')
+                    status = 'OK' if (',4321' in uart or 'SETPIN,4321,' in uart) else 'ERR'
+                    results.append({'id': c['id'], 'status': status})
+                client.post(
+                    '/api/iot/commands/ack',
+                    headers=hw_headers,
+                    json={'commandIds': [c['id'] for c in cmds], 'results': results},
+                )
+            time.sleep(0.05)
+
+    worker = threading.Thread(target=esp_worker, daemon=True)
+    worker.start()
+    try:
+        # Unlocking with backend default 1234 fails because STM32 rejects 1234
+        wrong_res = client.post(
+            '/api/lock/toggle',
+            headers=u1_headers,
+            json={'isLocked': False, 'pin': '1234'},
+        )
+        assert wrong_res.status_code == 403
+
+        # Unlocking with hardware PIN 4321 succeeds via STM32 ACK and syncs backend PIN
+        ok_res = client.post(
+            '/api/lock/toggle',
+            headers=u1_headers,
+            json={'isLocked': False, 'pin': '4321'},
+        )
+        assert ok_res.status_code == 200
+        assert ok_res.json()['doorLock']['isLocked'] is False
+        assert ok_res.json()['doorLock']['mustChangeDefaultPin'] is False
+
+        # Changing PIN with hardware PIN 4321 -> 5678 also succeeds and syncs backend
+        pin_res = client.post(
+            '/api/lock/change-pin',
+            headers=u1_headers,
+            json={'currentPin': '4321', 'newPin': '5678'},
+        )
+        assert pin_res.status_code == 200
+        assert pin_res.json()['doorLock']['mustChangeDefaultPin'] is False
+    finally:
+        stop_poll.set()
+        worker.join(timeout=2.0)
+
+    # Clear pending commands and trigger a fire alert (>200 smoke)
+    cmds_left = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+    if cmds_left:
+        client.post('/api/iot/commands/ack', headers=hw_headers, json={'commandIds': [c['id'] for c in cmds_left]})
+
+    fire_push = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:312,663,105,290,0'})
+    assert fire_push.json()['sensors']['fireAlertActive'] is True
+    assert fire_push.json()['triggeredAlert'] is not None
+
+    # User presses "Đưa hệ thống về an toàn" -> sets 30-min suppression & enqueues SAFE command
+    resolved = client.post('/api/alerts/fire/resolve', headers=u1_headers)
+    assert resolved.status_code == 200
+    assert resolved.json()['sensors']['fireAlertActive'] is False
+    assert resolved.json()['sensors']['alarmState'] == 'SAFE'
+    assert resolved.json()['sensors']['alertSuppressedUntil'] > time.time() + 1700
+
+    safe_cmds = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+    assert any(',SAFE' in c.get('uartLine', '') for c in safe_cmds)
+    client.post('/api/iot/commands/ack', headers=hw_headers, json={'commandIds': [c['id'] for c in safe_cmds]})
+
+    # Subsequent telemetry still above threshold must NOT re-trigger alert or notifications for 30 min
+    alerts_before = len(client.get('/api/alerts', headers=u1_headers).json()['alerts'])
+    repeat_push = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:610,500,250,350,0'})
+    assert repeat_push.json()['sensors']['fireAlertActive'] is False
+    assert repeat_push.json()['sensors']['alarmState'] == 'SAFE'
+    assert repeat_push.json()['triggeredAlert'] is None
+    state_push = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'STATE:0,0,0,3'})
+    assert state_push.json()['sensors']['fireAlertActive'] is False
+    alerts_after = len(client.get('/api/alerts', headers=u1_headers).json()['alerts'])
+    assert alerts_after == alerts_before
+
+    # Once the 30-min window expires, thresholds trigger normally again
+    ws = client.app.state.store.get_workspace('user-1')
+    ws['sensors']['alertSuppressedUntil'] = time.time() - 1.0
+    after_expiry = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:610,500,250,350,0'})
+    assert after_expiry.json()['sensors']['fireAlertActive'] is True
+    assert after_expiry.json()['triggeredAlert'] is not None

@@ -140,7 +140,9 @@ export default function AlertsScreen() {
                   ? sensors.buzzerMuted
                     ? 'Còi đã tắt tạm thời, trạng thái báo động vẫn giữ cho đến khi an toàn.'
                     : 'Còi báo động đang kêu • Cửa thoát hiểm tự động mở khi nhiệt độ và khói vượt ngưỡng.'
-                  : 'Cảnh báo khi Gas/Khói ≥ 120 ppm hoặc Nhiệt ≥ 45°C • Báo cháy khi Khói ≥ 200 ppm hoặc Nhiệt ≥ 57°C.'}
+                  : sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
+                    ? `Đã đặt về an toàn • Đang tạm dừng tất cả thông báo còn ${Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))} phút.`
+                    : 'Cảnh báo khi Gas/Khói ≥ 120 ppm hoặc Nhiệt ≥ 45°C • Báo cháy khi Khói ≥ 200 ppm hoặc Nhiệt ≥ 57°C.'}
               </Text>
             </View>
           </View>

@@ -5,7 +5,6 @@ import Svg, {
   G,
   Line,
   Path,
-  Rect,
   Text as SvgText,
 } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
@@ -264,8 +263,167 @@ export function HumidityDialGauge({
   );
 }
 
+function SingleMqDialGauge({
+  title,
+  subtitle,
+  icon,
+  iconTint,
+  iconColor,
+  level,
+  alarmState,
+  warmupRemainingSec = 0,
+  sensorFault = false,
+  flameDetected = false,
+  fireAlertActive,
+  compact = true,
+}: {
+  title: string;
+  subtitle: string;
+  icon: 'cloud-outline' | 'flame-outline';
+  iconTint: string;
+  iconColor: string;
+  level: number;
+  alarmState?: string;
+  warmupRemainingSec?: number;
+  sensorFault?: boolean;
+  flameDetected?: boolean;
+  fireAlertActive?: boolean;
+  compact?: boolean;
+}) {
+  const colors = useColors();
+  const maxLevel = 500;
+  const clamped = Math.max(0, Math.min(maxLevel, level));
+  const needleAngle = 180 + (clamped / maxLevel) * 180;
+  const cx = 86;
+  const cy = 84;
+  const r = 52;
+  const tip = polarToCartesian(cx, cy, r - 8, needleAngle);
+  const baseLeft = polarToCartesian(cx, cy, 4.5, needleAngle - 90);
+  const baseRight = polarToCartesian(cx, cy, 4.5, needleAngle + 90);
+
+  const isDanger =
+    !sensorFault &&
+    warmupRemainingSec <= 0 &&
+    (level >= 200 ||
+      flameDetected ||
+      (fireAlertActive &&
+        ((title === 'Khói' && alarmState !== 'ALARM_GAS') ||
+          (title === 'Khí Gas' && alarmState === 'ALARM_GAS'))));
+
+  const tierInfo = sensorFault
+    ? { label: 'Lỗi cảm biến', color: '#D97706', tint: '#FEF3C7' }
+    : warmupRemainingSec > 0
+      ? { label: `Làm nóng ${warmupRemainingSec}s`, color: '#0284C7', tint: '#E0F2FE' }
+      : isDanger
+        ? { label: 'Nguy hiểm', color: '#EF4444', tint: '#FEE2E2' }
+        : level >= 120
+          ? { label: 'Cảnh báo', color: '#D97706', tint: '#FEF3C7' }
+          : { label: 'An toàn', color: '#0BB5AD', tint: '#E7F8F7' };
+
+  return (
+    <View
+      style={[
+        styles.bentoCard,
+        compact && styles.bentoHalf,
+        {
+          backgroundColor: colors.surface,
+          borderColor: isDanger ? colors.error : sensorFault ? '#F59E0B' : colors.border,
+        },
+      ]}
+    >
+      <View style={styles.cardHeader}>
+        <View style={[styles.badgeIcon, { backgroundColor: isDanger ? '#FEE2E2' : iconTint }]}>
+          <Ionicons
+            name={isDanger ? 'flame' : sensorFault ? 'alert-circle' : icon}
+            size={15}
+            color={isDanger ? '#EF4444' : iconColor}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: colors.textDark }]} numberOfLines={1}>
+            {title}
+          </Text>
+          <Text style={[styles.cardSubHint, { color: colors.textMuted }]} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.dialCenterWrap}>
+        <Svg width={compact ? 148 : 172} height={compact ? 92 : 102} viewBox="0 0 172 100">
+          <SvgText x="24" y="16" fontSize="9.5" fontWeight="700" fill="#0BB5AD" textAnchor="middle">
+            Thấp
+          </SvgText>
+          <SvgText x="86" y="12" fontSize="9.5" fontWeight="800" fill="#D97706" textAnchor="middle">
+            Vừa
+          </SvgText>
+          <SvgText x="148" y="16" fontSize="9.5" fontWeight="700" fill="#EF4444" textAnchor="middle">
+            Nguy
+          </SvgText>
+
+          <Path d={describeArc(cx, cy, r, 180, 223)} stroke="#72D6CE" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 223, 252)} stroke="#FCD34D" strokeWidth="13" fill="none" />
+          <Path d={describeArc(cx, cy, r, 252, 360)} stroke="#FCA5A5" strokeWidth="13" fill="none" />
+
+          {[0, 120, 200, 350].map((tick) => {
+            const ang = 180 + (tick / maxLevel) * 180;
+            const p1 = polarToCartesian(cx, cy, r - 7, ang);
+            const p2 = polarToCartesian(cx, cy, r - 11, ang);
+            const lbl = polarToCartesian(cx, cy, r - 19, ang);
+            return (
+              <G key={tick}>
+                <Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={colors.textMuted} strokeWidth="1" />
+                <SvgText
+                  x={lbl.x}
+                  y={lbl.y + 3}
+                  fontSize="8"
+                  fontWeight="700"
+                  fill={tick >= 200 ? '#EF4444' : tick >= 120 ? '#D97706' : colors.textMuted}
+                  textAnchor="middle"
+                >
+                  {tick}
+                </SvgText>
+              </G>
+            );
+          })}
+
+          <Path
+            d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
+            fill={colors.navy}
+          />
+          <Circle cx={cx} cy={cy} r="6.5" fill={colors.navy} />
+          <Circle cx={cx} cy={cy} r="2.6" fill="#FFFFFF" />
+        </Svg>
+
+        <View style={styles.valueRow}>
+          <Ionicons
+            name={title === 'Khói' ? 'cloud' : 'flame'}
+            size={15}
+            color={tierInfo.color}
+          />
+          <Text
+            style={[styles.dialBigValue, { color: colors.textDark }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {level} ppm
+          </Text>
+        </View>
+        <View style={[styles.statusChip, { backgroundColor: tierInfo.tint, marginTop: 4 }]}>
+          <Text style={[styles.statusChipText, { color: tierInfo.color }]} numberOfLines={1}>
+            {tierInfo.label}
+          </Text>
+        </View>
+        <Text style={[styles.thresholdFoot, { color: colors.textMuted }]} numberOfLines={1}>
+          Cảnh báo ≥120 • Nguy hiểm ≥200
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 /**
- * Refined Semi-Circular Smoke & Gas Dial + 4-Tier Risk Meter
+ * Split Smoke (MQ-135) & Gas (MQ-2) Semi-Circular Instrument Dials
  */
 export function SmokeGasGauge({
   smokeLevel,
@@ -284,152 +442,36 @@ export function SmokeGasGauge({
   flameDetected?: boolean;
   fireAlertActive?: boolean;
 }) {
-  const colors = useColors();
-  const peakLevel = Math.max(smokeLevel, gasLevel);
-  const maxSmoke = 500;
-  const clamped = Math.max(0, Math.min(maxSmoke, peakLevel));
-  const needleAngle = 180 + (clamped / maxSmoke) * 180;
-  const cx = 100;
-  const cy = 92;
-  const r = 64;
-  const tip = polarToCartesian(cx, cy, r - 11, needleAngle);
-  const baseLeft = polarToCartesian(cx, cy, 4.8, needleAngle - 90);
-  const baseRight = polarToCartesian(cx, cy, 4.8, needleAngle + 90);
-
-  const tierInfo = sensorFault
-    ? { label: 'LỖI CẢM BIẾN', color: '#D97706', tint: '#FEF3C7' }
-    : warmupRemainingSec > 0
-      ? { label: `LÀM NÓNG ${warmupRemainingSec}s`, color: '#0284C7', tint: '#E0F2FE' }
-      : fireAlertActive || peakLevel >= 200 || flameDetected || alarmState === 'ALARM_FIRE' || alarmState === 'ALARM_GAS'
-        ? { label: 'NGUY HIỂM', color: '#EF4444', tint: '#FEE2E2' }
-        : peakLevel >= 120 || alarmState === 'WARN'
-          ? { label: 'CẢNH BÁO', color: '#F59E0B', tint: '#FEF3C7' }
-          : { label: 'AN TOÀN', color: '#0BB5AD', tint: '#E7F8F7' };
-
-  const tierBarRatio = Math.min(1, peakLevel / 400);
-  const markerY = 128 - tierBarRatio * 116;
-
   return (
-    <View
-      style={[
-        styles.bentoCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: fireAlertActive ? colors.error : sensorFault ? '#F59E0B' : colors.border,
-          marginBottom: 12,
-        },
-      ]}
-    >
-      <View style={styles.cardHeader}>
-        <View style={[styles.badgeIcon, { backgroundColor: tierInfo.tint }]}>
-          <Ionicons
-            name={fireAlertActive ? 'flame' : sensorFault ? 'alert-circle' : 'cloud-outline'}
-            size={15}
-            color={tierInfo.color}
-          />
-        </View>
-        <Text style={[styles.cardTitle, { color: colors.textDark, flex: 1 }]} numberOfLines={1}>
-          Khói & Khí Gas
-        </Text>
-        <View style={[styles.statusChip, { backgroundColor: tierInfo.tint }]}>
-          <Text style={[styles.statusChipText, { color: tierInfo.color }]}>{tierInfo.label}</Text>
-        </View>
-      </View>
-
-      <View style={styles.gasRow}>
-        <View style={styles.gasDialCol}>
-          <Svg width={200} height={112} viewBox="0 0 200 112">
-            <Path d={describeArc(cx, cy, r, 180, 250)} stroke="#72D6CE" strokeWidth="14" fill="none" />
-            <Path d={describeArc(cx, cy, r, 250, 305)} stroke="#FCD34D" strokeWidth="14" fill="none" />
-            <Path d={describeArc(cx, cy, r, 305, 360)} stroke="#FCA5A5" strokeWidth="14" fill="none" />
-
-            {[50, 200, 350].map((tick) => {
-              const ang = 180 + (tick / maxSmoke) * 180;
-              const p1 = polarToCartesian(cx, cy, r - 8, ang);
-              const p2 = polarToCartesian(cx, cy, r - 13, ang);
-              const lbl = polarToCartesian(cx, cy, r - 23, ang);
-              return (
-                <G key={tick}>
-                  <Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={colors.textMuted} strokeWidth="1.2" />
-                  <SvgText
-                    x={lbl.x}
-                    y={lbl.y + 3}
-                    fontSize="9"
-                    fontWeight="700"
-                    fill={colors.textMuted}
-                    textAnchor="middle"
-                  >
-                    {tick}
-                  </SvgText>
-                </G>
-              );
-            })}
-
-            <Path
-              d={`M ${baseLeft.x.toFixed(2)} ${baseLeft.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${baseRight.x.toFixed(2)} ${baseRight.y.toFixed(2)} Z`}
-              fill={colors.navy}
-            />
-            <Circle cx={cx} cy={cy} r="6.5" fill={colors.navy} />
-            <Circle cx={cx} cy={cy} r="2.8" fill="#FFFFFF" />
-          </Svg>
-
-          <Text style={[styles.gasBigValue, { color: tierInfo.color }]}>{peakLevel} ppm</Text>
-          <View style={styles.gasSplitRow}>
-            <View style={[styles.gasSplitChip, { backgroundColor: colors.surfaceAlt }]}>
-              <Text style={[styles.gasSubLabel, { color: colors.textDark }]}>
-                Khói: {smokeLevel} ppm
-              </Text>
-            </View>
-            <View style={[styles.gasSplitChip, { backgroundColor: colors.surfaceAlt }]}>
-              <Text style={[styles.gasSubLabel, { color: colors.textDark }]}>
-                Gas: {gasLevel} ppm
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.tierBarCol}>
-          <Svg width={104} height={144} viewBox="0 0 104 144">
-            <Rect x="38" y="10" width="15" height="30" fill="#EF4444" rx="3" />
-            <Rect x="38" y="40" width="15" height="30" fill="#F59E0B" />
-            <Rect x="38" y="70" width="15" height="30" fill="#0EA5E9" />
-            <Rect x="38" y="100" width="15" height="30" fill="#0BB5AD" rx="3" />
-
-            <SvgText x="2" y="28" fontSize="8.5" fontWeight="800" fill="#EF4444">
-              NGUY
-            </SvgText>
-            <SvgText x="2" y="58" fontSize="8.5" fontWeight="800" fill="#D97706">
-              CAO
-            </SvgText>
-            <SvgText x="2" y="88" fontSize="8.5" fontWeight="800" fill="#0284C7">
-              VỪA
-            </SvgText>
-            <SvgText x="2" y="118" fontSize="8.5" fontWeight="800" fill="#0BB5AD">
-              THẤP
-            </SvgText>
-
-            <Line x1="34" y1={markerY} x2="68" y2={markerY} stroke={colors.navy} strokeWidth="2" />
-            <Circle
-              cx="82"
-              cy={markerY}
-              r="14"
-              fill={colors.surface}
-              stroke={tierInfo.color}
-              strokeWidth="2.5"
-            />
-            <SvgText
-              x="82"
-              y={markerY + 3.5}
-              fontSize="9"
-              fontWeight="800"
-              fill={colors.textDark}
-              textAnchor="middle"
-            >
-              {peakLevel}
-            </SvgText>
-          </Svg>
-        </View>
-      </View>
+    <View style={styles.splitContainer}>
+      <SingleMqDialGauge
+        title="Khói"
+        subtitle="MQ-135 (0–500)"
+        icon="cloud-outline"
+        iconTint="#E0F2FE"
+        iconColor="#0284C7"
+        level={smokeLevel}
+        alarmState={alarmState}
+        warmupRemainingSec={warmupRemainingSec}
+        sensorFault={sensorFault}
+        flameDetected={flameDetected}
+        fireAlertActive={fireAlertActive}
+        compact
+      />
+      <SingleMqDialGauge
+        title="Khí Gas"
+        subtitle="MQ-2 (0–500)"
+        icon="flame-outline"
+        iconTint="#FEF3C7"
+        iconColor="#D97706"
+        level={gasLevel}
+        alarmState={alarmState}
+        warmupRemainingSec={warmupRemainingSec}
+        sensorFault={sensorFault}
+        flameDetected={false}
+        fireAlertActive={fireAlertActive}
+        compact
+      />
     </View>
   );
 }
@@ -464,6 +506,15 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  cardSubHint: {
+    fontSize: 9.5,
+    fontWeight: '600',
+  },
+  splitContainer: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
   },
   dialCenterWrap: {
     alignItems: 'center',

@@ -151,7 +151,7 @@ export default function DoorLockScreen() {
               >
                 <Ionicons name="warning-outline" size={18} color="#B45309" />
                 <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '600', color: '#92400E' }}>
-                  Đang dùng mã PIN mặc định (1234). Vui lòng đổi mã PIN mới ở bên dưới trước khi mở khóa cửa!
+                  Nếu phần cứng vừa nạp mới (PIN 1234), vui lòng đổi PIN bên dưới. Nếu kit đã cài PIN riêng (vd: 4321), hãy nhập đúng PIN đó để mở cửa hoặc làm mã hiện tại khi đổi PIN.
                 </Text>
               </View>
             )}

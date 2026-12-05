@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import random
 import secrets
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -18,6 +20,7 @@ GAS_WARN_THRESHOLD = 120
 FIRE_GAS_THRESHOLD = 200
 TEMP_WARN_THRESHOLD = 45.0
 FIRE_TEMP_THRESHOLD = 57.0
+SAFE_SUPPRESS_SECONDS = 30 * 60
 EVENT_LOG_LIMIT = 100
 COMMAND_QUEUE_LIMIT = 30
 COMMAND_MAX_AGE_SEC = 10.0
@@ -28,6 +31,59 @@ class IotService:
         self.store = store
         self.ws_clients: dict[WebSocket, str] = {}
         self.simulator_enabled: bool = True
+        self.command_waiters: dict[str, asyncio.Future[str]] = {}
+        self._awaited_commands: set[str] = set()
+        self._pin_backups: dict[str, dict[str, Any]] = {}
+
+    def is_hardware_online(self, user_id: str | None = None) -> bool:
+        state = self._workspace(user_id)
+        sensors = state.get('sensors', {})
+        if sensors.get('source') != 'hardware':
+            return False
+        last_seen = sensors.get('lastHardwareSeenAt')
+        if not last_seen:
+            return False
+        try:
+            dt = datetime.fromisoformat(str(last_seen))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            timeout = float(state.get('hardware', {}).get('offlineTimeoutSec', 60))
+            return (datetime.now(timezone.utc) - dt).total_seconds() <= timeout
+        except Exception:
+            return False
+
+    def register_command_waiter(self, cmd_id: str) -> asyncio.Future[str]:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[str] = loop.create_future()
+        self.command_waiters[cmd_id] = fut
+        self._awaited_commands.add(cmd_id)
+        return fut
+
+    def cancel_command_waiter(
+        self,
+        cmd_id: str,
+        remove_from_queue: bool = False,
+        user_id: str | None = None,
+    ) -> None:
+        fut = self.command_waiters.pop(cmd_id, None)
+        if fut and not fut.done():
+            fut.cancel()
+        self._awaited_commands.discard(cmd_id)
+        self._pin_backups.pop(cmd_id, None)
+        if remove_from_queue:
+            state = self._workspace(user_id)
+            queue = state.get('queuedCommands', [])
+            next_q = [c for c in queue if c.get('id') != cmd_id]
+            if len(next_q) != len(queue):
+                state['queuedCommands'] = next_q
+                self.store.save()
+
+    def save_pin_backup(self, cmd_id: str, lock: dict[str, Any]) -> None:
+        self._pin_backups[cmd_id] = {
+            'pinHash': lock.get('pinHash'),
+            'pinLength': lock.get('pinLength'),
+            'mustChangeDefaultPin': lock.get('mustChangeDefaultPin'),
+        }
 
     def _workspace_key(self, user_id: str | None = None) -> str:
         if user_id and user_id in self.store.data.get('workspaces', {}):
@@ -84,6 +140,8 @@ class IotService:
                 cmd['uartLine'] = f'CMD:{cmd_id},LIGHT,{ch},{val}'
             elif command_type == 'MUTE':
                 cmd['uartLine'] = f'CMD:{cmd_id},MUTE'
+            elif command_type == 'SAFE':
+                cmd['uartLine'] = f'CMD:{cmd_id},SAFE'
             elif command_type == 'SETPIN' and cmd.get('oldPin') and cmd.get('newPin'):
                 cmd['uartLine'] = f"CMD:{cmd_id},SETPIN,{cmd['oldPin']},{cmd['newPin']}"
             elif command_type == 'DOOR' and cmd.get('isLocked') is False and cmd.get('pin'):
@@ -144,12 +202,25 @@ class IotService:
         lock_changed = False
         event_added = False
 
+        for cid in id_set:
+            status = result_map.get(cid, 'OK')
+            fut = self.command_waiters.pop(cid, None)
+            if fut and not fut.done():
+                fut.set_result(status)
+
         for cmd in queue:
             cid = cmd.get('id')
             if cid not in result_map:
+                self._pin_backups.pop(str(cid), None)
+                self._awaited_commands.discard(str(cid))
                 continue
             status = result_map[cid]
+            was_awaited = cid in self._awaited_commands
+            self._awaited_commands.discard(cid)
+            pin_backup = self._pin_backups.pop(cid, None)
             if status == 'OK':
+                continue
+            if was_awaited:
                 continue
             ctype = cmd.get('type')
             if ctype == 'DOOR':
@@ -169,6 +240,12 @@ class IotService:
                 self.append_event('DOOR_ERR' if status == 'ERR' else 'DOOR_BUSY', 'HARDWARE', msg, user_id=target_key)
                 event_added = True
             elif ctype == 'SETPIN':
+                if pin_backup and pin_backup.get('pinHash'):
+                    lock = state['doorLock']
+                    lock['pinHash'] = pin_backup['pinHash']
+                    lock['pinLength'] = pin_backup.get('pinLength', lock.get('pinLength', 4))
+                    lock['mustChangeDefaultPin'] = bool(pin_backup.get('mustChangeDefaultPin', False))
+                    lock_changed = True
                 self.append_event(
                     'SETPIN_ERR',
                     'HARDWARE',
@@ -440,6 +517,15 @@ class IotService:
                         sensor_fault = True
                         sensor_fault_detail = sensor_fault_detail or 'Mất tín hiệu cảm biến'
 
+        suppressed_raw = prev.get('alertSuppressedUntil')
+        now_ts = time.time()
+        suppressed_until: float | None = (
+            float(suppressed_raw)
+            if suppressed_raw is not None and now_ts < float(suppressed_raw)
+            else None
+        )
+        alerts_suppressed = suppressed_until is not None
+
         if light1 is not None or light2 is not None:
             for dev in state.get('devices', []):
                 ch = dev.get('relayChannel')
@@ -493,7 +579,7 @@ class IotService:
             alarm_type = 'FAULT'
             fire_reason = next_fault_detail or 'Lỗi cảm biến (ngoài dải hoặc mất kết nối)'
 
-        if mq_active and (next_smoke >= FIRE_SMOKE_THRESHOLD or next_temp >= FIRE_TEMP_THRESHOLD or bool(flame_detected)):
+        if (mq_active and next_smoke >= FIRE_SMOKE_THRESHOLD) or next_temp >= FIRE_TEMP_THRESHOLD or bool(flame_detected):
             is_alarm = True
             alarm_type = 'ALARM_FIRE'
             fire_reason = (
@@ -534,16 +620,20 @@ class IotService:
 
             action = rule.get('action')
             if action == 'fire_alert':
+                rule_alarm = False
                 if sensor_key in ('smokeLevel', 'gasLevel') and val >= thresh and thresh >= 180:
                     is_alarm = True
+                    rule_alarm = True
                     alarm_type = 'ALARM_GAS' if sensor_key == 'gasLevel' else 'ALARM_FIRE'
                 elif sensor_key == 'temperature' and next_temp >= FIRE_TEMP_THRESHOLD:
                     is_alarm = True
+                    rule_alarm = True
                     alarm_type = 'ALARM_FIRE'
-                fire_reason = fire_reason or f"{rule.get('name')} ({val} {op} {thresh})"
-                send_sms_flag = bool(rule.get('sendSms', True))
-                send_email_flag = bool(rule.get('sendEmail', True))
-                send_messenger_flag = bool(rule.get('sendMessenger', True))
+                if rule_alarm:
+                    fire_reason = fire_reason or f"{rule.get('name')} ({val} {op} {thresh})"
+                    send_sms_flag = bool(rule.get('sendSms', True))
+                    send_email_flag = bool(rule.get('sendEmail', True))
+                    send_messenger_flag = bool(rule.get('sendMessenger', True))
             elif action in ('turn_on_device', 'turn_off_device') and rule.get('targetDeviceId'):
                 desired = action == 'turn_on_device'
                 target_dev = next((d for d in state['devices'] if d['id'] == rule['targetDeviceId']), None)
@@ -571,38 +661,51 @@ class IotService:
             alarm_type = 'FAULT'
             fire_reason = next_fault_detail or 'Lỗi cảm biến trên STM32'
 
-        final_fire_active = bool(prev.get('fireAlertActive') or is_alarm)
-        if hw_event_code == 'SAFE':
-            final_fire_active = False
+        if alerts_suppressed:
             is_alarm = False
             is_warn = False
+            alarm_type = 'SAFE'
+            fire_reason = ''
             next_fault = False
             next_fault_detail = ''
-            alarm_type = 'SAFE'
-            for alert in state['alerts']:
-                if not alert.get('resolved'):
-                    alert['resolved'] = True
-                    alert['resolvedAt'] = now
-        elif final_fire_active and prev.get('alarmState') in ('ALARM_FIRE', 'ALARM_GAS') and not is_alarm:
-            alarm_type = prev.get('alarmState', 'ALARM_FIRE')
-        elif not final_fire_active and not is_warn and not next_fault:
-            alarm_type = 'SAFE'
+            final_fire_active = False
+            fire_escape_done = False
+        else:
+            final_fire_active = bool(prev.get('fireAlertActive') or is_alarm)
+            if hw_event_code == 'SAFE':
+                final_fire_active = False
+                is_alarm = False
+                is_warn = False
+                next_fault = False
+                next_fault_detail = ''
+                alarm_type = 'SAFE'
+                for alert in state['alerts']:
+                    if not alert.get('resolved'):
+                        alert['resolved'] = True
+                        alert['resolvedAt'] = now
+            elif final_fire_active and prev.get('alarmState') in ('ALARM_FIRE', 'ALARM_GAS') and not is_alarm:
+                alarm_type = prev.get('alarmState', 'ALARM_FIRE')
+            elif not final_fire_active and not is_warn and not next_fault:
+                alarm_type = 'SAFE'
 
-        fire_escape_done = bool(prev.get('fireEscapeTriggered', False))
-        if (
-            (alarm_type == 'ALARM_FIRE' or is_alarm)
-            and next_smoke >= FIRE_SMOKE_THRESHOLD
-            and next_temp >= TEMP_WARN_THRESHOLD
-            and not fire_escape_done
-        ):
-            fire_escape_done = True
-            self.trigger_door_pulse(
-                source='FIRE',
-                reason='Tự động mở cửa thoát hiểm (cháy + khói cao + nhiệt ≥ 45°C)',
-                user_id=target_key,
+            fire_escape_done = bool(
+                prev.get('fireEscapeTriggered', False)
+                or (hw_event_code == 'OPEN' and hw_event_src == 'FIRE')
             )
-            lock_updated = True
-            event_added = True
+            if (
+                (alarm_type == 'ALARM_FIRE' or is_alarm)
+                and next_smoke >= FIRE_SMOKE_THRESHOLD
+                and next_temp >= TEMP_WARN_THRESHOLD
+                and not fire_escape_done
+            ):
+                fire_escape_done = True
+                self.trigger_door_pulse(
+                    source='FIRE',
+                    reason='Tự động mở cửa thoát hiểm (cháy + khói cao + nhiệt ≥ 45°C)',
+                    user_id=target_key,
+                )
+                lock_updated = True
+                event_added = True
 
         next_sensors = {
             'temperature': next_temp,
@@ -617,6 +720,7 @@ class IotService:
             'sensorFaultDetail': next_fault_detail if next_fault else '',
             'warmupRemainingSec': next_warmup,
             'fireEscapeTriggered': fire_escape_done if final_fire_active else False,
+            'alertSuppressedUntil': suppressed_until,
             'lastHardwareSeenAt': now,
             'source': 'hardware',
             'updatedAt': now,
@@ -769,6 +873,7 @@ class IotService:
             'sensorFaultDetail': '',
             'warmupRemainingSec': 0,
             'fireEscapeTriggered': False,
+            'alertSuppressedUntil': None,
             'lastHardwareSeenAt': now,
             'source': 'simulator',
             'updatedAt': now,
@@ -871,6 +976,7 @@ class IotService:
         state = self._workspace(target_key)
         is_clean = target_key != 'user-demo-1'
         now = now_iso()
+        suppress_until = time.time() + SAFE_SUPPRESS_SECONDS
         was_alarm = bool(state['sensors'].get('fireAlertActive'))
         prev = state['sensors']
         state['sensors'] = {
@@ -884,10 +990,11 @@ class IotService:
             'buzzerMuted': False,
             'sensorFault': False,
             'sensorFaultDetail': '',
-            'warmupRemainingSec': 0,
+            'warmupRemainingSec': prev.get('warmupRemainingSec', 0) if is_clean else 0,
             'fireEscapeTriggered': False,
+            'alertSuppressedUntil': suppress_until,
             'lastHardwareSeenAt': prev.get('lastHardwareSeenAt') if is_clean else now,
-            'source': 'hardware' if is_clean else 'simulator',
+            'source': prev.get('source', 'hardware') if is_clean else 'simulator',
             'updatedAt': now,
         }
         for alert in state['alerts']:
@@ -898,11 +1005,26 @@ class IotService:
         if was_alarm:
             await self._create_and_dispatch_fire_alert(
                 'safe',
-                'Hệ thống trở về an toàn dưới ngưỡng cảnh báo.',
+                'Đã đặt hệ thống về an toàn (tạm ngưng tất cả thông báo trong 30 phút).',
                 status='SAFE',
                 user_id=target_key,
             )
-            self.append_event('SAFE', 'SYSTEM', 'Hệ thống trở về trạng thái AN TOÀN', user_id=target_key)
+            self.append_event(
+                'SAFE',
+                'APP',
+                'Đặt hệ thống về AN TOÀN — Tạm tắt thông báo trong 30 phút',
+                user_id=target_key,
+            )
+        else:
+            self.append_event(
+                'SAFE',
+                'APP',
+                'Gia hạn tạm tắt tất cả thông báo cảnh báo trong 30 phút',
+                user_id=target_key,
+            )
+
+        self.enqueue_hardware_command('SAFE', {'uartLine': 'CMD:{id},SAFE'}, user_id=target_key)
+        if was_alarm:
             self.enqueue_hardware_command('MUTE', {'uartLine': 'CMD:{id},MUTE'}, user_id=target_key)
 
         if not is_clean:

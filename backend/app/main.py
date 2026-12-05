@@ -492,32 +492,74 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
                     detail=f'Cửa vừa đóng, vui lòng đợi {rem}s trước khi mở lại.',
                 )
 
+            async def _record_failed_pin_attempt(detail_msg: str | None = None) -> None:
+                attempts = int(lock.get('failedAttempts', 0)) + 1
+                lock['failedAttempts'] = attempts
+                if attempts >= 5:
+                    lock['appLockedUntil'] = now_ts + 60.0
+                    lock['doorState'] = 'LOCKED'
+                    iot_service.append_event('PINLOCK', 'APP', 'Sai mã cửa từ app 5 lần: khóa mở cửa từ app 60 giây', user_id=uid)
+                    await iot_service._create_and_dispatch_fire_alert(
+                        'pin_lock',
+                        'Cảnh báo an ninh: Sai mã PIN mở cửa 5 lần liên tiếp, đã khóa 60 giây.',
+                        user_id=uid,
+                    )
+                else:
+                    iot_service.append_event('PINFAIL', 'APP', f'Sai mã cửa từ app (lần {attempts}/5)', user_id=uid)
+                store.save()
+                safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
+                await iot_service.broadcast('lock_updated', safe_lock, user_id=uid)
+                raise HTTPException(
+                    status_code=403,
+                    detail='Sai mã 5 lần! Đã khóa mở cửa từ app trong 60 giây (PINLOCK).'
+                    if attempts >= 5
+                    else detail_msg or f'Mã PIN khóa cửa không đúng ({attempts}/5 lần).',
+                )
+
+            enqueue_unlock_pin = body.pin.strip() if body.pin else None
             if source == 'APP':
-                if not body.pin or not body.pin.strip():
+                if not enqueue_unlock_pin:
                     raise HTTPException(status_code=400, detail='Mở cửa từ app bắt buộc phải nhập mã PIN cửa.')
-                if not verify_secret(body.pin.strip(), lock['pinHash']):
-                    attempts = int(lock.get('failedAttempts', 0)) + 1
-                    lock['failedAttempts'] = attempts
-                    if attempts >= 5:
-                        lock['appLockedUntil'] = now_ts + 60.0
-                        lock['doorState'] = 'LOCKED'
-                        iot_service.append_event('PINLOCK', 'APP', 'Sai mã cửa từ app 5 lần: khóa mở cửa từ app 60 giây', user_id=uid)
-                        await iot_service._create_and_dispatch_fire_alert(
-                            'pin_lock',
-                            'Cảnh báo an ninh: Sai mã PIN mở cửa 5 lần liên tiếp, đã khóa 60 giây.',
-                            user_id=uid,
+                if iot_service.is_hardware_online(uid) and re.fullmatch(r'\d{4,6}', enqueue_unlock_pin):
+                    pulse_sec = int(lock.get('pulseSeconds', 3))
+                    cmd = iot_service.enqueue_hardware_command(
+                        'DOOR',
+                        {
+                            'isLocked': False,
+                            'pulseSeconds': pulse_sec,
+                            'source': source,
+                            'pin': enqueue_unlock_pin,
+                            'uartLine': f'CMD:{{id}},UNLOCK,{enqueue_unlock_pin}',
+                        },
+                        user_id=uid,
+                    )
+                    fut = iot_service.register_command_waiter(cmd['id'])
+                    store.save()
+                    try:
+                        hw_status = await asyncio.wait_for(fut, timeout=4.5)
+                    except asyncio.TimeoutError:
+                        iot_service.cancel_command_waiter(cmd['id'], remove_from_queue=True, user_id=uid)
+                        raise HTTPException(
+                            status_code=504,
+                            detail='Phần cứng STM32 không phản hồi kịp thời. Vui lòng thử lại.',
+                        )
+                    if hw_status == 'OK':
+                        # Sync backend hash with the hardware PIN that STM32 accepted
+                        lock['pinHash'] = hash_secret(enqueue_unlock_pin)
+                        lock['pinLength'] = len(enqueue_unlock_pin)
+                        lock['mustChangeDefaultPin'] = enqueue_unlock_pin == '1234'
+                        enqueue_unlock_pin = None
+                    elif hw_status == 'BUSY':
+                        raise HTTPException(
+                            status_code=429,
+                            detail='Chốt cửa STM32 đang nghỉ giữa 2 lần mở, vui lòng đợi vài giây.',
                         )
                     else:
-                        iot_service.append_event('PINFAIL', 'APP', f'Sai mã cửa từ app (lần {attempts}/5)', user_id=uid)
-                    store.save()
-                    safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
-                    await iot_service.broadcast('lock_updated', safe_lock, user_id=uid)
-                    raise HTTPException(
-                        status_code=403,
-                        detail=f'Mã PIN khóa cửa không đúng ({attempts}/5 lần).'
-                        if attempts < 5
-                        else 'Sai mã 5 lần! Đã khóa mở cửa từ app trong 60 giây (PINLOCK).',
-                    )
+                        await _record_failed_pin_attempt(
+                            'Phần cứng STM32 từ chối mở cửa: sai mã PIN hoặc chưa đổi mã mặc định (1234).'
+                        )
+                elif not verify_secret(enqueue_unlock_pin, lock['pinHash']):
+                    await _record_failed_pin_attempt()
 
             lock['failedAttempts'] = 0
             lock['appLockedUntil'] = None
@@ -525,7 +567,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
                 source=source,
                 reason=f'{actor} ({source})',
                 user_id=uid,
-                pin=body.pin.strip() if body.pin else None,
+                pin=enqueue_unlock_pin,
             )
         else:
             lock['isLocked'] = True
@@ -554,24 +596,56 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         uid = claims.get('userId')
         ws = store.get_workspace(uid)
         lock = ws['doorLock']
-        if not verify_secret(body.currentPin, lock['pinHash']):
-            raise HTTPException(status_code=403, detail='Mã PIN hiện tại không chính xác.')
-
         user = next((u for u in store.data['users'] if u['id'] == uid), None)
-        lock['pinHash'] = hash_secret(body.newPin)
-        lock['pinLength'] = len(body.newPin)
-        lock['mustChangeDefaultPin'] = False
-        lock['failedAttempts'] = 0
-        lock['appLockedUntil'] = None
-        lock['lastChangedAt'] = now_iso()
-        lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
-        iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa (băm có salt)', user_id=uid)
-        iot_service.enqueue_hardware_command(
-            'SETPIN',
-            {'oldPin': body.currentPin, 'newPin': body.newPin},
-            user_id=uid,
-        )
-        store.save()
+
+        if verify_secret(body.currentPin, lock['pinHash']):
+            cmd = iot_service.enqueue_hardware_command(
+                'SETPIN',
+                {'oldPin': body.currentPin, 'newPin': body.newPin},
+                user_id=uid,
+            )
+            iot_service.save_pin_backup(cmd['id'], lock)
+            lock['pinHash'] = hash_secret(body.newPin)
+            lock['pinLength'] = len(body.newPin)
+            lock['mustChangeDefaultPin'] = False
+            lock['failedAttempts'] = 0
+            lock['appLockedUntil'] = None
+            lock['lastChangedAt'] = now_iso()
+            lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
+            iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa (băm có salt)', user_id=uid)
+            store.save()
+        elif iot_service.is_hardware_online(uid):
+            cmd = iot_service.enqueue_hardware_command(
+                'SETPIN',
+                {'oldPin': body.currentPin, 'newPin': body.newPin},
+                user_id=uid,
+            )
+            fut = iot_service.register_command_waiter(cmd['id'])
+            store.save()
+            try:
+                hw_status = await asyncio.wait_for(fut, timeout=4.5)
+            except asyncio.TimeoutError:
+                iot_service.cancel_command_waiter(cmd['id'], remove_from_queue=True, user_id=uid)
+                raise HTTPException(
+                    status_code=504,
+                    detail='Phần cứng STM32 không phản hồi kịp thời khi đổi mã PIN.',
+                )
+            if hw_status != 'OK':
+                raise HTTPException(
+                    status_code=403,
+                    detail='Mã PIN hiện tại không chính xác trên phần cứng STM32.',
+                )
+            lock['pinHash'] = hash_secret(body.newPin)
+            lock['pinLength'] = len(body.newPin)
+            lock['mustChangeDefaultPin'] = False
+            lock['failedAttempts'] = 0
+            lock['appLockedUntil'] = None
+            lock['lastChangedAt'] = now_iso()
+            lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
+            iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa đồng bộ với STM32', user_id=uid)
+            store.save()
+        else:
+            raise HTTPException(status_code=403, detail='Mã PIN hiện tại không chính xác.')
 
         safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
         await iot_service.broadcast('lock_updated', safe_lock, user_id=uid)

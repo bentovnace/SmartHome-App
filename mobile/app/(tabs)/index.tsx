@@ -301,7 +301,9 @@ export default function HomeScreen() {
                 ? sensors.buzzerMuted
                   ? 'Đã tắt còi • Về an toàn'
                   : 'Tắt còi cảnh báo'
-                : 'Hệ thống an toàn'}
+                : sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
+                  ? `Tạm tắt thông báo (${Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))}p)`
+                  : 'Hệ thống an toàn'}
             </Text>
           </TouchableOpacity>
         </View>
