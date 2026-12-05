@@ -406,7 +406,7 @@ function SingleMqDialGauge({
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            {level} ppm
+            {level} / 500
           </Text>
         </View>
         <View style={[styles.statusChip, { backgroundColor: tierInfo.tint, marginTop: 4 }]}>

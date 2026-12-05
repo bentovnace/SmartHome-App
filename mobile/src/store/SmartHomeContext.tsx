@@ -134,6 +134,7 @@ interface SmartHomeContextValue {
   changeDoorPin: (currentPin: string, newPin: string) => Promise<void>;
   resolveFireAlert: () => Promise<void>;
   muteBuzzer: () => Promise<void>;
+  unmuteBuzzer: () => Promise<void>;
   refreshSnapshot: () => Promise<void>;
   configureConnection: (
     mode: ConnectionMode,
@@ -193,7 +194,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(
     initialSnapshot.automationRules || [],
   );
-  const [mockPin, setMockPin] = useState<string>('123456');
+  const [mockPin, setMockPin] = useState<string>('1234');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [pushPermissionGranted, setPushPermissionGranted] = useState<boolean>(false);
@@ -258,7 +259,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       const msg =
         alertRecord?.message ||
         (nextSensors.alarmState === 'ALARM_GAS'
-          ? `Rò rỉ khí Gas (${nextSensors.gasLevel} ppm)`
+          ? `Rò rỉ khí Gas (mức ${nextSensors.gasLevel}/500)`
           : `Cảnh báo cháy (${nextSensors.temperature.toFixed(1)}°C • Khói ${nextSensors.smokeLevel})`);
       showToast(msg, 'error');
       if (pushEnabledRef.current) {
@@ -410,7 +411,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
           if (pushEnabledRef.current) {
             presentLocalFireNotification(
               '[KHẨN CẤP] Cảnh báo an toàn SmartHome',
-              `Nhiệt độ ${status.temperature.toFixed(1)}°C • Khói ${status.smokeLevel} ppm`,
+              `Nhiệt độ ${status.temperature.toFixed(1)}°C • Khói ${status.smokeLevel}/500`,
             ).catch(() => {});
           }
           BackendApi.relayEspTelemetry(backendUrl, {
@@ -497,7 +498,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
                 if (pushEnabledRef.current) {
                   presentLocalFireNotification(
                     '[KHẨN CẤP] Cảnh báo cháy SmartHome',
-                    `${alert.message} (${alert.temperature.toFixed(1)}°C • Khói ${alert.smokeLevel} ppm)`,
+                    `${alert.message} (${alert.temperature.toFixed(1)}°C • Khói ${alert.smokeLevel}/500)`,
                     { type: 'fire_alert', alertId: alert.id },
                   ).catch(() => {});
                 }
@@ -1184,13 +1185,24 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     showToast('Đã tắt còi báo động — Trạng thái cảnh báo vẫn giữ cho đến khi an toàn', 'info');
   }, [appendLocalEvent, backendUrl, connectionMode, showToast, token]);
 
+  const unmuteBuzzer = useCallback(async () => {
+    if (connectionMode === 'backend' && token && token !== 'mock-token') {
+      const res = await BackendApi.unmuteBuzzer(backendUrl, token);
+      setSensors(res.sensors);
+    } else {
+      setSensors((prev) => ({ ...prev, buzzerMuted: false }));
+    }
+    appendLocalEvent('UNMUTE', 'APP', 'Đã bật lại còi cảnh báo');
+    showToast('Đã bật lại còi cảnh báo', 'info');
+  }, [appendLocalEvent, backendUrl, connectionMode, showToast, token]);
+
   const resolveFireAlert = useCallback(async () => {
     if (connectionMode === 'backend' && token && token !== 'mock-token') {
       const res = await BackendApi.resolveFire(backendUrl, token);
       setSensors(res.sensors);
       setAlerts(res.alerts);
       if (Array.isArray(res.eventLog)) setEventLog(res.eventLog);
-      showToast('Đã đưa hệ thống về trạng thái AN TOÀN (tạm tắt thông báo 30 phút)', 'success');
+      showToast('Đã tắt còi và đưa hệ thống về AN TOÀN', 'success');
       return;
     }
 
@@ -1199,7 +1211,6 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     }
 
     const now = new Date().toISOString();
-    const suppressUntil = Date.now() / 1000 + 30 * 60;
     setSensors((prev) => ({
       ...prev,
       temperature: 27.6,
@@ -1212,14 +1223,13 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       buzzerMuted: false,
       sensorFault: false,
       sensorFaultDetail: '',
-      alertSuppressedUntil: suppressUntil,
       updatedAt: now,
     }));
     setAlerts((prev) =>
       prev.map((a) => (a.resolved ? a : { ...a, resolved: true, resolvedAt: now })),
     );
-    appendLocalEvent('SAFE', 'SYSTEM', 'Đặt hệ thống về AN TOÀN — Tạm tắt thông báo trong 30 phút');
-    showToast('Hệ thống đã an toàn (tạm tắt thông báo 30 phút)', 'success');
+    appendLocalEvent('SAFE', 'SYSTEM', 'Hệ thống trở về AN TOÀN');
+    showToast('Hệ thống đã an toàn', 'success');
   }, [appendLocalEvent, backendUrl, connectionMode, esp8266Url, showToast, token]);
 
   const configureConnection = useCallback(
@@ -1459,6 +1469,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     changeDoorPin,
     resolveFireAlert,
     muteBuzzer,
+    unmuteBuzzer,
     refreshSnapshot,
     configureConnection,
     updateHardware,

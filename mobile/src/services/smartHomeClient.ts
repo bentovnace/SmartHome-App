@@ -255,6 +255,13 @@ export const BackendApi = {
     });
   },
 
+  unmuteBuzzer(baseUrl: string, token: string) {
+    return requestJson<{ sensors: SmartHomeSnapshot['sensors'] }>(`${baseUrl}/api/alerts/unmute`, {
+      method: 'POST',
+      token,
+    });
+  },
+
   sendUartCommand(baseUrl: string, token: string, line: string) {
     return requestJson<{ response: string }>(`${baseUrl}/api/iot/command`, {
       method: 'POST',

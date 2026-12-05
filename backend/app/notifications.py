@@ -21,8 +21,8 @@ def build_fire_message(payload: dict[str, Any]) -> tuple[str, str]:
             (
                 f"Nhiệt độ: {payload['temperature']:.1f}°C | "
                 f"Độ ẩm: {payload['humidity']:.1f}% | "
-                f"Gas: {payload.get('gasLevel', 0)} ppm | "
-                f"Khói: {payload['smokeLevel']} ppm"
+                f"Gas: mức {payload.get('gasLevel', 0)}/500 | "
+                f"Khói: mức {payload['smokeLevel']}/500"
             ),
             f"Thời gian: {payload['triggeredAt']}",
         ])
@@ -35,8 +35,8 @@ def build_fire_message(payload: dict[str, Any]) -> tuple[str, str]:
         (
             f"Nhiệt độ: {payload['temperature']:.1f}°C | "
             f"Độ ẩm: {payload['humidity']:.1f}% | "
-            f"Gas: {payload.get('gasLevel', 0)} ppm | "
-            f"Khói: {payload['smokeLevel']} ppm"
+            f"Gas: mức {payload.get('gasLevel', 0)}/500 | "
+            f"Khói: mức {payload['smokeLevel']}/500"
         ),
         f"Thời gian: {payload['triggeredAt']}",
         'Vui lòng kiểm tra ngôi nhà ngay lập tức.',

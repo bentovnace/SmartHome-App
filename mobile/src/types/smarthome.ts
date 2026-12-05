@@ -86,7 +86,6 @@ export interface SensorSnapshot {
   sensorFaultDetail?: string;
   warmupRemainingSec?: number;
   fireEscapeTriggered?: boolean;
-  alertSuppressedUntil?: number | null;
   lastHardwareSeenAt?: string;
   source: 'simulator' | 'hardware' | 'esp8266_direct' | 'mock';
   updatedAt: string;

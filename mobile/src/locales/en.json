@@ -84,7 +84,7 @@
     "unlockNow": "Unlock Door",
     "enterPin": "Enter PIN to unlock",
     "changePinTitle": "Change Door Lock PIN",
-    "currentPin": "Current PIN (default: 123456)",
+    "currentPin": "Current PIN (default: 1234)",
     "newPin": "New PIN (4 - 6 digits)",
     "confirmPin": "Confirm New PIN",
     "savePin": "Update PIN",

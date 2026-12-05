@@ -54,8 +54,8 @@ export default function StatsScreen() {
               [
                 { key: 'temperature', label: 'Nhiệt độ' },
                 { key: 'humidity', label: 'Độ ẩm' },
-                { key: 'smokeLevel', label: 'Khói (ppm)' },
-                { key: 'gasLevel', label: 'Gas (ppm)' },
+                { key: 'smokeLevel', label: 'Khói (0–500)' },
+                { key: 'gasLevel', label: 'Gas (0–500)' },
               ] as const
             ).map((item) => {
               const active = metric === item.key;

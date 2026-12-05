@@ -416,7 +416,7 @@ def render_admin_html() -> str:
             </div>
             <div class="field">
               <label>Mã PIN cửa</label>
-              <input id="doorPin" type="text" value="123456" pattern="\d{4,6}" />
+              <input id="doorPin" type="text" value="1234" pattern="\d{4,6}" />
             </div>
           </div>
 
@@ -598,7 +598,7 @@ def render_admin_html() -> str:
         password: document.getElementById('password').value,
         name: document.getElementById('name').value.trim(),
         phone: document.getElementById('phone').value.trim(),
-        doorPin: document.getElementById('doorPin').value.trim() || '123456',
+        doorPin: document.getElementById('doorPin').value.trim() || '1234',
         cleanMode: true,
       };
       const res = await fetch('/api/admin/users', {
@@ -614,7 +614,7 @@ def render_admin_html() -> str:
       const createdLabel = data.user.username || data.user.email;
       showToast('Tạo thành công ' + createdLabel + ' (Token: ' + data.deviceToken + ')', true);
       e.target.reset();
-      document.getElementById('doorPin').value = '123456';
+      document.getElementById('doorPin').value = '1234';
       selectedLabel = createdLabel;
       selectedToken = data.deviceToken;
       loadUsers();

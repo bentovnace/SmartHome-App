@@ -7,7 +7,7 @@ import { useSmartHome } from '@/src/store/SmartHomeContext';
 import { useColors } from '@/src/hooks/useColors';
 
 export function FireAlertBanner() {
-  const { sensors, isKitOffline, muteBuzzer, resolveFireAlert } = useSmartHome();
+  const { sensors, isKitOffline, muteBuzzer, unmuteBuzzer, resolveFireAlert } = useSmartHome();
   const colors = useColors();
   const router = useRouter();
   const { t } = useTranslation();
@@ -15,30 +15,11 @@ export function FireAlertBanner() {
   const hasWarmup = (sensors.warmupRemainingSec ?? 0) > 0;
   const hasFault = Boolean(sensors.sensorFault) || sensors.alarmState === 'FAULT';
   const hasAlarm = Boolean(sensors.fireAlertActive);
-  const suppressRemainMin =
-    sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
-      ? Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))
-      : 0;
 
-  if (!isKitOffline && !hasAlarm && !hasFault && !hasWarmup && suppressRemainMin <= 0) return null;
+  if (!isKitOffline && !hasAlarm && !hasFault && !hasWarmup) return null;
 
   return (
     <View style={{ gap: 8, marginBottom: 12 }}>
-      {suppressRemainMin > 0 && !hasAlarm && (
-        <View style={[styles.banner, { backgroundColor: '#0F766E', marginBottom: 0 }]}>
-          <View style={styles.left}>
-            <View style={styles.iconBox}>
-              <Ionicons name="notifications-off-outline" size={20} color="#0F766E" />
-            </View>
-            <View style={styles.textCol}>
-              <Text style={styles.title}>ĐÃ ĐẶT VỀ AN TOÀN (CÒN {suppressRemainMin} PHÚT)</Text>
-              <Text style={styles.subtitle}>
-                Đang tạm tắt tất cả thông báo & báo động dù cảm biến còn vượt ngưỡng.
-              </Text>
-            </View>
-          </View>
-        </View>
-      )}
       {isKitOffline && (
         <View style={[styles.banner, { backgroundColor: '#B45309', marginBottom: 0 }]}>
           <View style={styles.left}>
@@ -108,20 +89,28 @@ export function FireAlertBanner() {
                   : t('alerts.dangerTitle')}
               </Text>
               <Text style={styles.subtitle} numberOfLines={2}>
-                {sensors.temperature.toFixed(1)}°C • Khói {sensors.smokeLevel} ppm • Gas{' '}
-                {sensors.gasLevel} ppm
+                {sensors.temperature.toFixed(1)}°C • Khói {sensors.smokeLevel}/500 • Gas{' '}
+                {sensors.gasLevel}/500
               </Text>
             </View>
           </TouchableOpacity>
 
           <View style={{ gap: 6 }}>
-            {!sensors.buzzerMuted && (
+            {!sensors.buzzerMuted ? (
               <TouchableOpacity
                 style={styles.resolveBtn}
                 onPress={() => muteBuzzer().catch(() => {})}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.resolveText, { color: colors.error }]}>Tắt còi (MUTE)</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.resolveBtn}
+                onPress={() => unmuteBuzzer().catch(() => {})}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.resolveText, { color: '#D97706' }]}>Bật còi (UNMUTE)</Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity

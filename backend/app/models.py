@@ -33,7 +33,7 @@ class AdminUserCreateRequest(BaseModel):
         default=True,
         description='True = Không tạo dữ liệu mockup, chỉ nhận dữ liệu phần cứng thật',
     )
-    doorPin: str = Field(default='123456', pattern=r'^\d{4,6}$')
+    doorPin: str = Field(default='1234', pattern=r'^\d{4,6}$')
     smsEnabled: bool = False
     emailEnabled: bool = True
     messengerPsid: str = ''
@@ -147,8 +147,8 @@ class TelemetryIngestRequest(BaseModel):
 
     temperature: Optional[float] = Field(default=None, description='Nhiệt độ (°C)')
     humidity: Optional[float] = Field(default=None, description='Độ ẩm (%)')
-    gasLevel: Optional[int] = Field(default=None, description='Nồng độ khí Gas (ppm)')
-    smokeLevel: Optional[int] = Field(default=None, description='Nồng độ khói (ppm)')
+    gasLevel: Optional[int] = Field(default=None, description='Mức khí Gas (0–500)')
+    smokeLevel: Optional[int] = Field(default=None, description='Mức khói (0–500)')
     flameDetected: Optional[bool] = Field(default=None, description='Phát hiện tia lửa (true/false)')
     sensorFault: Optional[bool] = Field(default=None, description='Báo lỗi cảm biến')
     sensorFaultDetail: Optional[str] = Field(default=None, description='Chi tiết lỗi cảm biến')

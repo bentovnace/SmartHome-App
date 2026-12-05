@@ -58,6 +58,7 @@ export default function HomeScreen() {
     toggleDoorLock,
     applyScene,
     muteBuzzer,
+    unmuteBuzzer,
     resolveFireAlert,
     removeDevice,
     moveWidget,
@@ -257,8 +258,8 @@ export default function HomeScreen() {
             onPress={() => {
               if (sensors.fireAlertActive && !sensors.buzzerMuted) {
                 muteBuzzer().catch(() => {});
-              } else if (sensors.fireAlertActive) {
-                resolveFireAlert().catch(() => {});
+              } else if (sensors.fireAlertActive && sensors.buzzerMuted) {
+                unmuteBuzzer().catch(() => {});
               } else {
                 router.push('/(tabs)/alerts');
               }
@@ -299,11 +300,9 @@ export default function HomeScreen() {
             >
               {sensors.fireAlertActive
                 ? sensors.buzzerMuted
-                  ? 'Đã tắt còi • Về an toàn'
+                  ? 'Đã tắt còi • Chạm bật lại'
                   : 'Tắt còi cảnh báo'
-                : sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
-                  ? `Tạm tắt thông báo (${Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))}p)`
-                  : 'Hệ thống an toàn'}
+                : 'Hệ thống an toàn'}
             </Text>
           </TouchableOpacity>
         </View>

@@ -15,7 +15,7 @@ describe('SmartHome mockData', () => {
     expect(snap.doorLock.isLocked).toBe(true);
     expect(snap.doorLock.doorState).toBe('IDLE');
     expect(snap.doorLock.pulseSeconds).toBe(3);
-    expect(snap.doorLock.pinLength).toBe(6);
+    expect(snap.doorLock.pinLength).toBe(4);
     expect(snap.sensors.fireAlertActive).toBe(false);
     expect(snap.sensors.alarmState).toBe('SAFE');
     expect(snap.sensors.temperature).toBeGreaterThan(15);

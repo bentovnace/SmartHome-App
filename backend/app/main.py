@@ -536,7 +536,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
                     fut = iot_service.register_command_waiter(cmd['id'])
                     store.save()
                     try:
-                        hw_status = await asyncio.wait_for(fut, timeout=4.5)
+                        hw_status = await asyncio.wait_for(fut, timeout=6.0)
                     except asyncio.TimeoutError:
                         iot_service.cancel_command_waiter(cmd['id'], remove_from_queue=True, user_id=uid)
                         raise HTTPException(
@@ -553,6 +553,11 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
                         raise HTTPException(
                             status_code=429,
                             detail='Chốt cửa STM32 đang nghỉ giữa 2 lần mở, vui lòng đợi vài giây.',
+                        )
+                    elif hw_status == 'TIMEOUT':
+                        raise HTTPException(
+                            status_code=504,
+                            detail='Lệnh mở cửa xuống STM32 bị quá thời gian (TIMEOUT).',
                         )
                     else:
                         await _record_failed_pin_attempt(
@@ -584,21 +589,72 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
     @app.post('/api/lock/change-pin', tags=['Door Lock'])
     async def change_pin(
         body: ChangePinRequest,
+        request: Request,
         claims: dict[str, Any] = Depends(get_current_user_claims),
     ) -> dict[str, Any]:
         if not body.currentPin or not body.newPin:
             raise HTTPException(status_code=400, detail='Vui lòng nhập mã PIN hiện tại và mã PIN mới.')
         if not re.fullmatch(r'\d{4,6}', body.newPin):
             raise HTTPException(status_code=400, detail='Mã PIN mới phải gồm 4 đến 6 chữ số.')
-        if body.currentPin == body.newPin:
+        if body.newPin == '1234':
+            raise HTTPException(status_code=400, detail='Mã PIN mới phải khác mã mặc định 1234.')
+
+        ua = request.headers.get('user-agent', '').lower()
+        is_esp_kit = 'esp8266httpclient' in ua
+        if not is_esp_kit and body.currentPin == body.newPin:
             raise HTTPException(status_code=400, detail='Mã PIN mới phải khác mã PIN hiện tại.')
 
         uid = claims.get('userId')
         ws = store.get_workspace(uid)
         lock = ws['doorLock']
         user = next((u for u in store.data['users'] if u['id'] == uid), None)
+        actor = user['name'] if user else claims.get('email', 'Chủ nhà')
 
-        if verify_secret(body.currentPin, lock['pinHash']):
+        if is_esp_kit:
+            lock['pinHash'] = hash_secret(body.newPin)
+            lock['pinLength'] = len(body.newPin)
+            lock['mustChangeDefaultPin'] = False
+            lock['failedAttempts'] = 0
+            lock['appLockedUntil'] = None
+            lock['lastChangedAt'] = now_iso()
+            lock['lastActionBy'] = 'Kit STM32 (Menu)'
+            iot_service.append_event('SETPIN', 'HARDWARE', 'Đồng bộ đổi mật khẩu cửa từ kit STM32', user_id=uid)
+            store.save()
+        elif iot_service.has_hardware_link(uid):
+            cmd = iot_service.enqueue_hardware_command(
+                'SETPIN',
+                {'oldPin': body.currentPin, 'newPin': body.newPin},
+                user_id=uid,
+            )
+            fut = iot_service.register_command_waiter(cmd['id'])
+            store.save()
+            try:
+                hw_status = await asyncio.wait_for(fut, timeout=6.0)
+            except asyncio.TimeoutError:
+                iot_service.cancel_command_waiter(cmd['id'], remove_from_queue=True, user_id=uid)
+                raise HTTPException(
+                    status_code=504,
+                    detail='Phần cứng STM32 không phản hồi kịp thời khi đổi mã PIN (TIMEOUT).',
+                )
+            if hw_status == 'BUSY':
+                raise HTTPException(status_code=429, detail='Phần cứng STM32 đang bận, vui lòng thử lại.')
+            if hw_status == 'TIMEOUT':
+                raise HTTPException(status_code=504, detail='Lệnh đổi mã PIN xuống STM32 bị quá thời gian (TIMEOUT).')
+            if hw_status != 'OK':
+                raise HTTPException(
+                    status_code=403,
+                    detail='Phần cứng STM32 từ chối đổi mã PIN (mã hiện tại sai hoặc mã mới không hợp lệ).',
+                )
+            lock['pinHash'] = hash_secret(body.newPin)
+            lock['pinLength'] = len(body.newPin)
+            lock['mustChangeDefaultPin'] = False
+            lock['failedAttempts'] = 0
+            lock['appLockedUntil'] = None
+            lock['lastChangedAt'] = now_iso()
+            lock['lastActionBy'] = actor
+            iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa đồng bộ với STM32', user_id=uid)
+            store.save()
+        elif verify_secret(body.currentPin, lock['pinHash']):
             cmd = iot_service.enqueue_hardware_command(
                 'SETPIN',
                 {'oldPin': body.currentPin, 'newPin': body.newPin},
@@ -611,38 +667,8 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             lock['failedAttempts'] = 0
             lock['appLockedUntil'] = None
             lock['lastChangedAt'] = now_iso()
-            lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
+            lock['lastActionBy'] = actor
             iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa (băm có salt)', user_id=uid)
-            store.save()
-        elif iot_service.has_hardware_link(uid):
-            cmd = iot_service.enqueue_hardware_command(
-                'SETPIN',
-                {'oldPin': body.currentPin, 'newPin': body.newPin},
-                user_id=uid,
-            )
-            fut = iot_service.register_command_waiter(cmd['id'])
-            store.save()
-            try:
-                hw_status = await asyncio.wait_for(fut, timeout=4.5)
-            except asyncio.TimeoutError:
-                iot_service.cancel_command_waiter(cmd['id'], remove_from_queue=True, user_id=uid)
-                raise HTTPException(
-                    status_code=504,
-                    detail='Phần cứng STM32 không phản hồi kịp thời khi đổi mã PIN.',
-                )
-            if hw_status != 'OK':
-                raise HTTPException(
-                    status_code=403,
-                    detail='Mã PIN hiện tại không chính xác trên phần cứng STM32.',
-                )
-            lock['pinHash'] = hash_secret(body.newPin)
-            lock['pinLength'] = len(body.newPin)
-            lock['mustChangeDefaultPin'] = False
-            lock['failedAttempts'] = 0
-            lock['appLockedUntil'] = None
-            lock['lastChangedAt'] = now_iso()
-            lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
-            iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa đồng bộ với STM32', user_id=uid)
             store.save()
         else:
             raise HTTPException(status_code=403, detail='Mã PIN hiện tại không chính xác.')
@@ -650,6 +676,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
         await iot_service.broadcast('lock_updated', safe_lock, user_id=uid)
         return {
+            'success': True,
             'message': 'Đổi mật khẩu khóa cửa thông minh thành công.',
             'doorLock': safe_lock,
         }
@@ -738,6 +765,10 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
     @app.post('/api/alerts/mute', tags=['Alerts & Rules'])
     async def mute_buzzer(claims: dict[str, Any] = Depends(get_current_user_claims)) -> dict[str, Any]:
         return await iot_service.mute_buzzer(user_id=claims.get('userId'))
+
+    @app.post('/api/alerts/unmute', tags=['Alerts & Rules'])
+    async def unmute_buzzer(claims: dict[str, Any] = Depends(get_current_user_claims)) -> dict[str, Any]:
+        return await iot_service.unmute_buzzer(user_id=claims.get('userId'))
 
     # --- Hardware IoT Ingestion, Polling & UART Routes ---
     @app.post(
@@ -840,6 +871,9 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         verb = parts[1].strip().upper() if len(parts) > 1 else ''
         if verb == 'MUTE':
             await iot_service.mute_buzzer(user_id=uid)
+            return {'response': f'RES:{cmd_id},OK'}
+        if verb == 'UNMUTE':
+            await iot_service.unmute_buzzer(user_id=uid)
             return {'response': f'RES:{cmd_id},OK'}
         if verb == 'LIGHT' and len(parts) >= 4:
             ch = parts[2].strip()

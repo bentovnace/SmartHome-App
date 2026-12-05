@@ -26,6 +26,7 @@ export default function AlertsScreen() {
     alerts,
     automationRules,
     muteBuzzer,
+    unmuteBuzzer,
     resolveFireAlert,
     addRule,
     updateRule,
@@ -140,16 +141,14 @@ export default function AlertsScreen() {
                   ? sensors.buzzerMuted
                     ? 'Còi đã tắt tạm thời, trạng thái báo động vẫn giữ cho đến khi an toàn.'
                     : 'Còi báo động đang kêu • Cửa thoát hiểm tự động mở khi nhiệt độ và khói vượt ngưỡng.'
-                  : sensors.alertSuppressedUntil && sensors.alertSuppressedUntil * 1000 > Date.now()
-                    ? `Đã đặt về an toàn • Đang tạm dừng tất cả thông báo còn ${Math.max(1, Math.ceil((sensors.alertSuppressedUntil * 1000 - Date.now()) / 60000))} phút.`
-                    : 'Cảnh báo khi Gas/Khói ≥ 120 ppm hoặc Nhiệt ≥ 45°C • Báo cháy khi Khói ≥ 200 ppm hoặc Nhiệt ≥ 57°C.'}
+                  : 'Cảnh báo khi Gas/Khói ≥ 120 (mức 0–500) hoặc Nhiệt ≥ 45°C • Báo cháy khi Khói ≥ 200 hoặc Nhiệt ≥ 57°C.'}
               </Text>
             </View>
           </View>
 
           {(sensors.fireAlertActive || sensors.sensorFault) && (
             <View style={styles.actionsCol}>
-              {sensors.fireAlertActive && !sensors.buzzerMuted && (
+              {sensors.fireAlertActive && (!sensors.buzzerMuted ? (
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: '#D97706' }]}
                   onPress={() => muteBuzzer().catch(() => {})}
@@ -158,7 +157,16 @@ export default function AlertsScreen() {
                   <Ionicons name="volume-mute-outline" size={18} color="#FFFFFF" />
                   <Text style={styles.actionText}>Tắt còi cảnh báo</Text>
                 </TouchableOpacity>
-              )}
+              ) : (
+                <TouchableOpacity
+                  style={[styles.actionBtn, { backgroundColor: '#0284C7' }]}
+                  onPress={() => unmuteBuzzer().catch(() => {})}
+                  disabled={busy}
+                >
+                  <Ionicons name="volume-high-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.actionText}>Bật lại còi cảnh báo</Text>
+                </TouchableOpacity>
+              ))}
               <TouchableOpacity
                 style={[styles.actionBtn, { backgroundColor: colors.primary }]}
                 onPress={handleResolve}
@@ -202,7 +210,7 @@ export default function AlertsScreen() {
                   : 'Độ ẩm';
           const unit =
             rule.sensor === 'smokeLevel' || rule.sensor === 'gasLevel'
-              ? 'ppm'
+              ? '(0–500)'
               : rule.sensor === 'temperature'
                 ? '°C'
                 : '%';
@@ -280,7 +288,7 @@ export default function AlertsScreen() {
 
               <Text style={[styles.alertTelemetry, { color: colors.textMuted }]}>
                 {alert.temperature.toFixed(1)}°C • {alert.humidity.toFixed(1)}% • Khói{' '}
-                {alert.smokeLevel} ppm • Gas {alert.gasLevel ?? 0} ppm
+                {alert.smokeLevel}/500 • Gas {alert.gasLevel ?? 0}/500
               </Text>
 
               {alert.notifications.map((receipt, idx) => (
@@ -376,8 +384,8 @@ export default function AlertsScreen() {
             <View style={styles.chipsRow}>
               {(
                 [
-                  { key: 'smokeLevel', label: 'Khói (ppm)' },
-                  { key: 'gasLevel', label: 'Khí Gas (ppm)' },
+                  { key: 'smokeLevel', label: 'Khói (0–500)' },
+                  { key: 'gasLevel', label: 'Khí Gas (0–500)' },
                   { key: 'temperature', label: 'Nhiệt độ (°C)' },
                   { key: 'humidity', label: 'Độ ẩm (%)' },
                 ] as const
