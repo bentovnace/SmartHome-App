@@ -314,18 +314,22 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     assert '/api/iot/telemetry' in openapi['paths']
     assert '/api/iot/commands' in openapi['paths']
 
-    # 2. user1 login by short username works & has ZERO mockup data
+    # 2. user1 login by short username works & has hardware-matched defaults without mock telemetry
     u1_login = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'})
     assert u1_login.status_code == 200
     u1_token = u1_login.json()['token']
     u1_headers = {'Authorization': f'Bearer {u1_token}'}
 
     u1_snap = client.get('/api/devices', headers=u1_headers).json()
-    assert u1_snap['devices'] == []
+    assert len(u1_snap['devices']) == 2
+    assert u1_snap['devices'][0]['relayChannel'] == 1
+    assert u1_snap['devices'][1]['relayChannel'] == 2
+    assert len(u1_snap['widgets']) == 8
+    assert u1_snap['doorLock']['mustChangeDefaultPin'] is True
+    assert u1_snap['doorLock']['pinLength'] == 4
     assert u1_snap['telemetryHistory'] == []
     assert u1_snap['alerts'] == []
     assert u1_snap['eventLog'] == []
-    assert u1_snap['widgets'] == []
     assert u1_snap['sensors']['temperature'] == 0.0
     assert u1_snap['sensors']['humidity'] == 0.0
     assert u1_snap['sensors']['gasLevel'] == 0
@@ -347,16 +351,9 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     assert u1_after['sensors']['source'] == 'hardware'
     assert len(u1_after['telemetryHistory']) == 1
 
-    # 4. Create device on user1 -> hardware polls /api/iot/commands & acknowledges
-    dev_res = client.post(
-        '/api/devices',
-        headers=u1_headers,
-        json={'name': 'Quạt phòng khách', 'room': 'living_room', 'type': 'fan', 'gpioPin': 'PD2'},
-    )
-    assert dev_res.status_code == 201
-    dev_id = dev_res.json()['device']['id']
-
-    toggle = client.patch(f'/api/devices/{dev_id}', headers=u1_headers, json={'isOn': True})
+    # 4. Toggle Đèn 1 on user1 -> hardware polls /api/iot/commands & acknowledges
+    light1_id = u1_snap['devices'][0]['id']
+    toggle = client.patch(f'/api/devices/{light1_id}', headers=u1_headers, json={'isOn': True})
     assert toggle.status_code == 200
 
     cmds_res = client.get('/api/iot/commands', headers={'x-device-token': 'sh_user1_hw_token'})
@@ -364,11 +361,15 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     cmds = cmds_res.json()['commands']
     assert len(cmds) >= 1
     assert cmds[-1]['isOn'] is True
+    assert cmds[-1]['uartLine'] == f"CMD:{cmds[-1]['id']},LIGHT,1,1"
 
     ack_res = client.post(
         '/api/iot/commands/ack',
         headers={'x-device-token': 'sh_user1_hw_token'},
-        json={'commandIds': [c['id'] for c in cmds]},
+        json={
+            'commandIds': [c['id'] for c in cmds],
+            'results': [{'id': c['id'], 'status': 'OK'} for c in cmds],
+        },
     )
     assert ack_res.status_code == 200
     assert ack_res.json()['acknowledged'] == len(cmds)
@@ -389,3 +390,160 @@ def test_user1_clean_mode_hardware_isolation_admin_and_swagger(client: TestClien
     listed = client.get('/api/admin/users').json()['users']
     assert any(u['id'] == created_id and u['dataMode'] == 'clean' for u in listed)
     assert client.delete(f'/api/admin/users/{created_id}').status_code == 200
+
+
+def test_user1_stm32_esp8266_full_integration(client: TestClient) -> None:
+    u1_token = client.post('/api/auth/login', json={'email': 'user1', 'password': '123456'}).json()['token']
+    u1_headers = {'Authorization': f'Bearer {u1_token}'}
+    hw_headers = {'x-device-token': 'sh_user1_hw_token'}
+
+    # 1. Change default PIN 1234 -> 2580 -> enqueues SETPIN command
+    pin_res = client.post(
+        '/api/lock/change-pin',
+        headers=u1_headers,
+        json={'currentPin': '1234', 'newPin': '2580'},
+    )
+    assert pin_res.status_code == 200
+    assert pin_res.json()['doorLock']['mustChangeDefaultPin'] is False
+
+    cmds = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+    assert len(cmds) == 1
+    assert cmds[0]['uartLine'] == f"CMD:{cmds[0]['id']},SETPIN,1234,2580"
+    client.post('/api/iot/commands/ack', headers=hw_headers, json={'commandIds': [cmds[0]['id']]})
+
+    # 2. Unlock door with 2580 -> enqueues UNLOCK with PIN; if STM32 returns ERR, door reverts to locked
+    unlock_res = client.post(
+        '/api/lock/toggle',
+        headers=u1_headers,
+        json={'isLocked': False, 'pin': '2580'},
+    )
+    assert unlock_res.status_code == 200
+    cmds = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+    assert cmds[0]['uartLine'] == f"CMD:{cmds[0]['id']},UNLOCK,2580"
+
+    client.post(
+        '/api/iot/commands/ack',
+        headers=hw_headers,
+        json={'commandIds': [cmds[0]['id']], 'results': [{'id': cmds[0]['id'], 'status': 'ERR'}]},
+    )
+    lock_after_err = client.get('/api/lock', headers=u1_headers).json()
+    assert lock_after_err['doorLock']['isLocked'] is True
+    assert any(e['code'] == 'DOOR_ERR' for e in lock_after_err['eventLog'])
+
+    # 3. Stale command (>10s) is automatically pruned before ESP receives it
+    ws = client.app.state.store.get_workspace('user-1')
+    ws['queuedCommands'].append({
+        'id': 'cmd-stale-1',
+        'type': 'DOOR',
+        'uartLine': 'CMD:cmd-stale-1,UNLOCK,2580',
+        'createdAtTs': 1.0,
+    })
+    cmds_after_prune = client.get('/api/iot/commands', headers=hw_headers).json()['commands']
+    assert cmds_after_prune == []
+
+    # 4. STM32 hardware events & state updates user1 seamlessly
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'STATE:1,0,0,0'})
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'EVT:1,OPEN,CARD'})
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'EVT:2,FIRE'})
+    snap = client.get('/api/devices', headers=u1_headers).json()
+    assert snap['devices'][0]['isOn'] is True
+    assert snap['devices'][1]['isOn'] is False
+    assert snap['doorLock']['lastSource'] == 'CARD'
+    assert snap['sensors']['fireAlertActive'] is True
+
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'EVT:3,SAFE'})
+    snap_safe = client.get('/api/devices', headers=u1_headers).json()
+    assert snap_safe['sensors']['fireAlertActive'] is False
+    assert snap_safe['sensors']['alarmState'] == 'SAFE'
+
+
+def test_messenger_and_push_notifications_dispatch(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reg = client.post(
+        '/api/auth/register',
+        json={
+            'email': 'firealert_user@example.com',
+            'password': 'password123',
+            'phone': '',
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()['token']
+    uid = reg.json()['user']['id']
+    headers = {'Authorization': f'Bearer {token}'}
+
+    prof = client.patch(
+        '/api/auth/profile',
+        headers=headers,
+        json={
+            'messengerPsid': '40571478702466906',
+            'messengerEnabled': True,
+            'pushEnabled': True,
+            'emailEnabled': False,
+        },
+    )
+    assert prof.status_code == 200
+    assert prof.json()['user']['messengerPsid'] == '40571478702466906'
+    assert prof.json()['user']['messengerEnabled'] is True
+
+    push_res = client.post(
+        '/api/auth/push-token',
+        headers=headers,
+        json={'expoPushToken': 'ExponentPushToken[test-device-12345]'},
+    )
+    assert push_res.status_code == 200
+    assert 'ExponentPushToken[test-device-12345]' in push_res.json()['user']['expoPushTokens']
+
+    hw_token = client.app.state.store.get_workspace(uid)['hardware']['authToken']
+    hw_headers = {'x-device-token': hw_token}
+
+    # Mock mode when MESSENGER_PAGE_ACCESS_TOKEN is empty + mocked Expo Push response
+    monkeypatch.delenv('MESSENGER_PAGE_ACCESS_TOKEN', raising=False)
+    posted_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self) -> dict:
+            return self._payload
+
+    async def fake_post(self, url: str, **_kwargs):
+        posted_urls.append(url)
+        if 'graph.facebook.com' in url:
+            return FakeResp(200, {'message_id': 'm_test_123'})
+        return FakeResp(200, {'data': {'status': 'ok', 'id': 'push_ticket_1'}})
+
+    import httpx
+
+    monkeypatch.setattr(httpx.AsyncClient, 'post', fake_post)
+
+    res1 = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:590,450,90,320'})
+    assert res1.status_code == 200
+    alert1 = res1.json()['triggeredAlert']
+    assert alert1 is not None
+    receipts1 = {r['channel']: r for r in alert1['notifications']}
+    assert receipts1['messenger']['mode'] == 'mock'
+    assert receipts1['messenger']['status'] == 'sent'
+    assert receipts1['push']['status'] == 'sent'
+    assert any('exp.host' in u for u in posted_urls)
+
+    # Reset to SAFE, then test live Messenger Graph API call with token set
+    client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'EVT:2,SAFE'})
+    posted_urls.clear()
+    monkeypatch.setenv('MESSENGER_PAGE_ACCESS_TOKEN', 'test-page-token')
+
+    res2 = client.post('/api/iot/telemetry', headers=hw_headers, json={'uartLine': 'ENV:610,400,95,350'})
+    assert res2.status_code == 200
+    alert2 = res2.json()['triggeredAlert']
+    assert alert2 is not None
+    receipts2 = {r['channel']: r for r in alert2['notifications']}
+    assert receipts2['messenger']['mode'] == 'live'
+    assert receipts2['messenger']['status'] == 'sent'
+    assert 'm_test_123' in receipts2['messenger']['detail']
+    assert any('graph.facebook.com/v21.0/me/messages' in u for u in posted_urls)
+    assert any('exp.host' in u for u in posted_urls)

@@ -13,6 +13,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6)
     phone: str = ''
     alertEmail: Optional[str] = None
+    messengerPsid: str = ''
+    expoPushToken: str = ''
 
 
 class LoginRequest(BaseModel):
@@ -34,12 +36,18 @@ class AdminUserCreateRequest(BaseModel):
     doorPin: str = Field(default='123456', pattern=r'^\d{4,6}$')
     smsEnabled: bool = False
     emailEnabled: bool = True
+    messengerPsid: str = ''
+    messengerEnabled: bool = False
+    pushEnabled: bool = True
 
 
 class AdminUserPatchRequest(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
     alertEmail: Optional[str] = None
+    messengerPsid: Optional[str] = None
+    messengerEnabled: Optional[bool] = None
+    pushEnabled: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=6)
     cleanMode: Optional[bool] = None
     simulatorEnabled: Optional[bool] = None
@@ -52,6 +60,14 @@ class ProfileUpdateRequest(BaseModel):
     alertEmail: Optional[str] = None
     smsEnabled: Optional[bool] = None
     emailEnabled: Optional[bool] = None
+    messengerPsid: Optional[str] = None
+    messengerEnabled: Optional[bool] = None
+    pushEnabled: Optional[bool] = None
+    expoPushToken: Optional[str] = None
+
+
+class PushTokenRequest(BaseModel):
+    expoPushToken: str = Field(..., min_length=10)
 
 
 class DeviceAutoRule(BaseModel):
@@ -155,8 +171,17 @@ class TelemetryIngestRequest(BaseModel):
     )
 
 
+class CommandAckResult(BaseModel):
+    id: str
+    status: Literal['OK', 'ERR', 'BUSY', 'TIMEOUT'] = 'OK'
+
+
 class CommandAckRequest(BaseModel):
-    commandIds: list[str] = Field(..., min_length=1, description='Danh sách ID lệnh phần cứng đã thực thi')
+    commandIds: list[str] = Field(default_factory=list, description='Danh sách ID lệnh phần cứng đã thực thi')
+    results: Optional[list[CommandAckResult]] = Field(
+        default=None,
+        description='Kết quả chi tiết từng lệnh từ STM32 (OK, ERR, BUSY, TIMEOUT)',
+    )
     targetUser: Optional[str] = Field(default=None, description='Username hoặc email nếu không dùng x-device-token')
 
 
@@ -229,6 +254,7 @@ class AutomationRuleCreate(BaseModel):
     targetDeviceId: Optional[str] = None
     sendSms: bool = True
     sendEmail: bool = True
+    sendMessenger: bool = True
     enabled: bool = True
 
 
@@ -241,4 +267,5 @@ class AutomationRulePatch(BaseModel):
     targetDeviceId: Optional[str] = None
     sendSms: Optional[bool] = None
     sendEmail: Optional[bool] = None
+    sendMessenger: Optional[bool] = None
     enabled: Optional[bool] = None

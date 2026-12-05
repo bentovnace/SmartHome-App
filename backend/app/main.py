@@ -44,6 +44,7 @@ from .models import (
     LockToggleRequest,
     LoginRequest,
     ProfileUpdateRequest,
+    PushTokenRequest,
     RegisterRequest,
     RfidCardCreateRequest,
     SimulatorToggleRequest,
@@ -215,6 +216,10 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             'alertEmail': (body.alertEmail or normalized_email).strip(),
             'smsEnabled': bool(body.smsEnabled and body.phone.strip()),
             'emailEnabled': bool(body.emailEnabled),
+            'messengerPsid': body.messengerPsid.strip(),
+            'messengerEnabled': bool(body.messengerEnabled and body.messengerPsid.strip()),
+            'pushEnabled': bool(body.pushEnabled),
+            'expoPushTokens': [],
             'dataMode': 'clean',
             'createdAt': now_iso(),
         }
@@ -245,6 +250,12 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             user['phone'] = body.phone.strip()
         if body.alertEmail is not None:
             user['alertEmail'] = body.alertEmail.strip()
+        if body.messengerPsid is not None:
+            user['messengerPsid'] = body.messengerPsid.strip()
+        if body.messengerEnabled is not None:
+            user['messengerEnabled'] = body.messengerEnabled
+        if body.pushEnabled is not None:
+            user['pushEnabled'] = body.pushEnabled
         if body.password is not None:
             user['passwordHash'] = hash_secret(body.password)
 
@@ -289,6 +300,7 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
 
         resolved_name = body.name.strip() or clean_username
         user_id = f'user-{int(time.time() * 1000)}-{secrets.token_hex(2)}'
+        expo_tokens = [body.expoPushToken.strip()] if body.expoPushToken.strip() else []
         new_user = {
             'id': user_id,
             'username': clean_username,
@@ -299,6 +311,10 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             'alertEmail': (body.alertEmail or normalized_email).strip(),
             'smsEnabled': bool(body.phone.strip()),
             'emailEnabled': True,
+            'messengerPsid': body.messengerPsid.strip(),
+            'messengerEnabled': bool(body.messengerPsid.strip()),
+            'pushEnabled': True,
+            'expoPushTokens': expo_tokens,
             'dataMode': 'clean',
             'createdAt': now_iso(),
         }
@@ -342,7 +358,36 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
             user['smsEnabled'] = body.smsEnabled
         if body.emailEnabled is not None:
             user['emailEnabled'] = body.emailEnabled
+        if body.messengerPsid is not None:
+            user['messengerPsid'] = body.messengerPsid.strip()
+        if body.messengerEnabled is not None:
+            user['messengerEnabled'] = body.messengerEnabled
+        if body.pushEnabled is not None:
+            user['pushEnabled'] = body.pushEnabled
+        if body.expoPushToken is not None:
+            clean_push = body.expoPushToken.strip()
+            if clean_push:
+                tokens = [str(t).strip() for t in user.get('expoPushTokens', []) if str(t).strip()]
+                if clean_push not in tokens:
+                    tokens.append(clean_push)
+                user['expoPushTokens'] = tokens[-5:]
 
+        store.save()
+        return {'user': store.to_public_user(user)}
+
+    @app.post('/api/auth/push-token', tags=['Auth'])
+    async def register_push_token(
+        body: PushTokenRequest,
+        claims: dict[str, Any] = Depends(get_current_user_claims),
+    ) -> dict[str, Any]:
+        user = next((u for u in store.data['users'] if u['id'] == claims.get('userId')), None)
+        if not user:
+            raise HTTPException(status_code=404, detail='Không tìm thấy tài khoản.')
+        clean_push = body.expoPushToken.strip()
+        tokens = [str(t).strip() for t in user.get('expoPushTokens', []) if str(t).strip()]
+        if clean_push not in tokens:
+            tokens.append(clean_push)
+        user['expoPushTokens'] = tokens[-5:]
         store.save()
         return {'user': store.to_public_user(user)}
 
@@ -473,14 +518,18 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
 
             lock['failedAttempts'] = 0
             lock['appLockedUntil'] = None
-            lock = iot_service.trigger_door_pulse(source=source, reason=f'{actor} ({source})', user_id=uid)
+            lock = iot_service.trigger_door_pulse(
+                source=source,
+                reason=f'{actor} ({source})',
+                user_id=uid,
+                pin=body.pin.strip() if body.pin else None,
+            )
         else:
             lock['isLocked'] = True
             lock['pulseUntil'] = None
             lock['doorState'] = 'IDLE'
             lock['lastChangedAt'] = now_iso()
             lock['lastActionBy'] = actor
-            iot_service.enqueue_hardware_command('DOOR', {'isLocked': True, 'source': source, 'uartLine': 'CMD:0,LOCK'}, user_id=uid)
             store.save()
 
         safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
@@ -514,6 +563,11 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         lock['lastChangedAt'] = now_iso()
         lock['lastActionBy'] = user['name'] if user else claims.get('email', 'Chủ nhà')
         iot_service.append_event('SETPIN', 'APP', 'Đã đổi mật khẩu cửa (băm có salt)', user_id=uid)
+        iot_service.enqueue_hardware_command(
+            'SETPIN',
+            {'oldPin': body.currentPin, 'newPin': body.newPin},
+            user_id=uid,
+        )
         store.save()
 
         safe_lock = {k: v for k, v in lock.items() if k != 'pinHash'}
@@ -670,7 +724,11 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         x_device_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
         resolved_uid = store.resolve_hardware_user_id(device_token=x_device_token, target_user=body.targetUser)
-        removed = iot_service.ack_queued_commands(body.commandIds, user_id=resolved_uid)
+        removed = await iot_service.ack_queued_commands(
+            body.commandIds,
+            results=[r.model_dump() for r in (body.results or [])],
+            user_id=resolved_uid,
+        )
         return {'acknowledged': removed}
 
     @app.get(
@@ -709,7 +767,10 @@ def create_app(db_path: str | Path | None = None, enable_simulator_loop: bool = 
         if verb == 'LIGHT' and len(parts) >= 4:
             ch = parts[2].strip()
             on_flag = parts[3].strip() == '1'
-            target_id = 'dev-light-1' if ch == '1' else 'dev-light-2'
+            ws = store.get_workspace(uid)
+            ch_num = int(ch) if ch.isdigit() else 0
+            matched = next((d['id'] for d in ws.get('devices', []) if d.get('relayChannel') == ch_num), None)
+            target_id = matched or ('dev-light-1' if ch == '1' else 'dev-light-2')
             dev = await iot_service.update_device(target_id, is_on=on_flag, user_id=uid)
             return {'response': f'RES:{cmd_id},OK' if dev else f'RES:{cmd_id},ERR'}
         return {'response': f'RES:{cmd_id},OK'}

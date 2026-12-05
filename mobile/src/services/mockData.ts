@@ -8,6 +8,10 @@ export const DEMO_USER: UserAccount = {
   alertEmail: 'demo@smarthome.vn',
   smsEnabled: true,
   emailEnabled: true,
+  messengerPsid: '',
+  messengerEnabled: false,
+  pushEnabled: true,
+  expoPushTokens: [],
   createdAt: new Date().toISOString(),
 };
 

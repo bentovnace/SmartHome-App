@@ -41,8 +41,9 @@ export default function AlertsScreen() {
   const [ruleThreshold, setRuleThreshold] = useState('200');
   const [ruleAction, setRuleAction] = useState<RuleAction>('fire_alert');
   const [ruleTargetDeviceId, setRuleTargetDeviceId] = useState(devices[0]?.id || '');
-  const [ruleSms, setRuleSms] = useState(true);
+  const [ruleSms, setRuleSms] = useState(false);
   const [ruleEmail, setRuleEmail] = useState(true);
+  const [ruleMessenger, setRuleMessenger] = useState(true);
 
   const handleResolve = async () => {
     setBusy(true);
@@ -71,6 +72,7 @@ export default function AlertsScreen() {
         targetDeviceId: ruleAction === 'fire_alert' ? null : ruleTargetDeviceId || null,
         sendSms: ruleAction === 'fire_alert' ? ruleSms : false,
         sendEmail: ruleAction === 'fire_alert' ? ruleEmail : false,
+        sendMessenger: ruleAction === 'fire_alert' ? ruleMessenger : false,
         enabled: true,
       });
       setRuleName('');
@@ -205,7 +207,7 @@ export default function AlertsScreen() {
           const targetDev = devices.find((d) => d.id === rule.targetDeviceId);
           const actionText =
             rule.action === 'fire_alert'
-              ? `Báo cháy${rule.sendSms ? ' + SMS' : ''}${rule.sendEmail ? ' + Email' : ''}`
+              ? `Báo cháy${rule.sendMessenger !== false ? ' + Messenger' : ''}${rule.sendEmail ? ' + Email' : ''}${rule.sendSms ? ' + SMS' : ''}`
               : `${rule.action === 'turn_on_device' ? 'Bật' : 'Tắt'} ${targetDev?.name || 'thiết bị'}`;
 
           return (
@@ -287,15 +289,26 @@ export default function AlertsScreen() {
                   <View style={styles.receiptTop}>
                     <Ionicons
                       name={
-                        receipt.channel === 'sms'
-                          ? 'chatbubble-ellipses-outline'
-                          : 'mail-outline'
+                        receipt.channel === 'messenger'
+                          ? 'chatbubbles-outline'
+                          : receipt.channel === 'push'
+                            ? 'notifications-outline'
+                            : receipt.channel === 'sms'
+                              ? 'chatbubble-ellipses-outline'
+                              : 'mail-outline'
                       }
                       size={15}
                       color={colors.primary}
                     />
                     <Text style={[styles.receiptChannel, { color: colors.textDark }]}>
-                      {receipt.channel === 'sms' ? 'SMS' : 'Email'} → {receipt.recipient}
+                      {receipt.channel === 'messenger'
+                        ? 'Messenger'
+                        : receipt.channel === 'push'
+                          ? 'App Push'
+                          : receipt.channel === 'sms'
+                            ? 'SMS'
+                            : 'Email'}{' '}
+                      → {receipt.recipient}
                     </Text>
                     <View
                       style={[
@@ -430,7 +443,7 @@ export default function AlertsScreen() {
             <View style={styles.chipsRow}>
               {(
                 [
-                  { key: 'fire_alert', label: 'Báo cháy + SMS/Email' },
+                  { key: 'fire_alert', label: 'Báo cháy + Thông báo' },
                   { key: 'turn_on_device', label: 'Bật thiết bị' },
                   { key: 'turn_off_device', label: 'Tắt thiết bị' },
                 ] as const
@@ -458,6 +471,23 @@ export default function AlertsScreen() {
 
             {ruleAction === 'fire_alert' ? (
               <View style={styles.chipsRow}>
+                <TouchableOpacity
+                  onPress={() => setRuleMessenger((v) => !v)}
+                  style={[
+                    styles.chipBtn,
+                    { backgroundColor: ruleMessenger ? colors.navy : colors.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '700',
+                      color: ruleMessenger ? '#FFF' : colors.textDark,
+                    }}
+                  >
+                    Gửi Messenger
+                  </Text>
+                </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setRuleSms((v) => !v)}
                   style={[

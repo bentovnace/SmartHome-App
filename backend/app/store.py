@@ -97,6 +97,173 @@ def create_clean_workspace(
     }
 
 
+def create_user1_hardware_devices(now: str) -> list[dict[str, Any]]:
+    return [
+        {
+            'id': 'dev-light-1',
+            'name': 'Đèn 1',
+            'room': 'living_room',
+            'type': 'light',
+            'gpioPin': 'PF11 (IN2)',
+            'relayChannel': 1,
+            'isOn': False,
+            'level': 100,
+            'powerWatts': 18,
+            'todayKwh': 0.0,
+            'updatedAt': now,
+        },
+        {
+            'id': 'dev-light-2',
+            'name': 'Đèn 2',
+            'room': 'entrance',
+            'type': 'light',
+            'gpioPin': 'PD6 (IN3)',
+            'relayChannel': 2,
+            'isOn': False,
+            'level': 100,
+            'powerWatts': 18,
+            'todayKwh': 0.0,
+            'updatedAt': now,
+        },
+    ]
+
+
+def create_user1_hardware_widgets() -> list[dict[str, Any]]:
+    return [
+        {
+            'id': 'w-thermo',
+            'title': 'Nhiệt độ phòng',
+            'widgetType': 'thermometer',
+            'pin': 'SHTC3',
+            'min': -20,
+            'max': 100,
+            'unit': '°C',
+            'accentColor': '#F59E0B',
+            'size': 'full',
+        },
+        {
+            'id': 'w-humid',
+            'title': 'Độ ẩm không khí',
+            'widgetType': 'humidity_dial',
+            'pin': 'SHTC3',
+            'min': 0,
+            'max': 100,
+            'unit': '%',
+            'accentColor': '#0BB5AD',
+            'size': 'full',
+        },
+        {
+            'id': 'w-smoke',
+            'title': 'Cảm biến Khói',
+            'widgetType': 'smoke_gauge',
+            'pin': 'PA4',
+            'min': 0,
+            'max': 500,
+            'unit': 'ppm',
+            'accentColor': '#EF4444',
+            'size': 'half',
+        },
+        {
+            'id': 'w-gas',
+            'title': 'Cảm biến Khí Gas',
+            'widgetType': 'gas_gauge',
+            'pin': 'PA5',
+            'min': 0,
+            'max': 500,
+            'unit': 'ppm',
+            'accentColor': '#F59E0B',
+            'size': 'half',
+        },
+        {
+            'id': 'w-sw-light1',
+            'title': 'Đèn 1',
+            'widgetType': 'switch',
+            'pin': 'PF11',
+            'deviceId': 'dev-light-1',
+            'accentColor': '#0BB5AD',
+            'size': 'half',
+        },
+        {
+            'id': 'w-sw-light2',
+            'title': 'Đèn 2',
+            'widgetType': 'switch',
+            'pin': 'PD6',
+            'deviceId': 'dev-light-2',
+            'accentColor': '#0EA5E9',
+            'size': 'half',
+        },
+        {
+            'id': 'w-door-lock',
+            'title': 'Khóa cửa chính',
+            'widgetType': 'door_lock',
+            'pin': 'PD2',
+            'accentColor': '#0BB5AD',
+            'size': 'half',
+        },
+        {
+            'id': 'w-fire-btn',
+            'title': 'Cảnh báo cháy',
+            'widgetType': 'fire_trigger',
+            'pin': 'PF8',
+            'accentColor': '#EF4444',
+            'size': 'half',
+        },
+    ]
+
+
+def create_default_automation_rules() -> list[dict[str, Any]]:
+    return [
+        {
+            'id': 'rule-warn-temp',
+            'name': 'Cảnh báo nhiệt độ cao (≥ 45°C)',
+            'sensor': 'temperature',
+            'operator': '>=',
+            'threshold': 45,
+            'action': 'fire_alert',
+            'sendSms': True,
+            'sendEmail': True,
+            'sendMessenger': True,
+            'enabled': True,
+        },
+        {
+            'id': 'rule-fire-temp',
+            'name': 'Báo động cháy nhiệt độ cực cao (≥ 57°C)',
+            'sensor': 'temperature',
+            'operator': '>=',
+            'threshold': 57,
+            'action': 'fire_alert',
+            'sendSms': True,
+            'sendEmail': True,
+            'sendMessenger': True,
+            'enabled': True,
+        },
+        {
+            'id': 'rule-fire-smoke',
+            'name': 'Báo động cháy khói (≥ 200 ppm)',
+            'sensor': 'smokeLevel',
+            'operator': '>=',
+            'threshold': 200,
+            'action': 'fire_alert',
+            'sendSms': True,
+            'sendEmail': True,
+            'sendMessenger': True,
+            'enabled': True,
+        },
+        {
+            'id': 'rule-alarm-gas',
+            'name': 'Báo động rò rỉ khí Gas (≥ 200 ppm)',
+            'sensor': 'gasLevel',
+            'operator': '>=',
+            'threshold': 200,
+            'action': 'fire_alert',
+            'sendSms': True,
+            'sendEmail': True,
+            'sendMessenger': True,
+            'enabled': True,
+        },
+    ]
+
+
 def create_user1_record(now: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     ts = now or now_iso()
     user_record = {
@@ -109,14 +276,25 @@ def create_user1_record(now: str | None = None) -> tuple[dict[str, Any], dict[st
         'alertEmail': 'user1@smarthome.vn',
         'smsEnabled': False,
         'emailEnabled': True,
+        'messengerPsid': '',
+        'messengerEnabled': False,
+        'pushEnabled': True,
+        'expoPushTokens': [],
         'dataMode': 'clean',
         'createdAt': ts,
     }
     workspace = create_clean_workspace(
         username='user1',
-        door_pin='123456',
+        door_pin='1234',
         device_token='sh_user1_hw_token',
     )
+    workspace['devices'] = create_user1_hardware_devices(ts)
+    workspace['widgets'] = create_user1_hardware_widgets()
+    workspace['automationRules'] = create_default_automation_rules()
+    workspace['doorLock']['gpioPin'] = 'PD2 (IN1)'
+    workspace['doorLock']['mustChangeDefaultPin'] = True
+    workspace['hardware']['deviceName'] = 'BKIT-ARM4 SmartHome (user1)'
+    workspace['hardware']['mcuType'] = 'STM32F407ZGT6'
     return user_record, workspace
 
 
@@ -135,6 +313,10 @@ def create_seed_database() -> dict[str, Any]:
                 'alertEmail': 'demo@smarthome.vn',
                 'smsEnabled': True,
                 'emailEnabled': True,
+                'messengerPsid': '',
+                'messengerEnabled': False,
+                'pushEnabled': True,
+                'expoPushTokens': [],
                 'dataMode': 'demo',
                 'createdAt': now,
             },
@@ -385,6 +567,12 @@ class JsonStore:
                     if isinstance(parsed.get('sensors'), dict):
                         for k, v in seeded['sensors'].items():
                             parsed['sensors'].setdefault(k, v)
+                    for u in parsed.get('users', []):
+                        if isinstance(u, dict):
+                            u.setdefault('messengerPsid', '')
+                            u.setdefault('messengerEnabled', False)
+                            u.setdefault('pushEnabled', True)
+                            u.setdefault('expoPushTokens', [])
                     if not any(
                         u.get('id') == 'user-1' or u.get('username') == 'user1'
                         for u in parsed['users']
@@ -393,6 +581,22 @@ class JsonStore:
                         parsed['users'].append(user1)
                         parsed['workspaces'][user1['id']] = user1_ws
                         dirty = True
+                    else:
+                        u1_ws = parsed.get('workspaces', {}).get('user-1')
+                        if isinstance(u1_ws, dict) and (
+                            not u1_ws.get('devices')
+                            and not u1_ws.get('widgets')
+                            and u1_ws.get('sensors', {}).get('lastHardwareSeenAt') is None
+                        ):
+                            _, fresh_u1_ws = create_user1_record()
+                            u1_ws['devices'] = fresh_u1_ws['devices']
+                            u1_ws['widgets'] = fresh_u1_ws['widgets']
+                            if not u1_ws.get('automationRules'):
+                                u1_ws['automationRules'] = fresh_u1_ws['automationRules']
+                            u1_ws['hardware'] = {**u1_ws.get('hardware', {}), **fresh_u1_ws['hardware']}
+                            if u1_ws.get('doorLock', {}).get('lastActionBy') == 'Chưa mở lần nào':
+                                u1_ws['doorLock'] = fresh_u1_ws['doorLock']
+                            dirty = True
                     if dirty:
                         self._persist(parsed)
                     return parsed

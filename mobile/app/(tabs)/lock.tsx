@@ -138,8 +138,23 @@ export default function DoorLockScreen() {
               <Text style={[styles.lockMeta, { color: colors.textMuted }]}>
                 {t('lock.lastUpdated')}:{' '}
                 {new Date(doorLock.lastChangedAt).toLocaleTimeString('vi-VN')}
+                {doorLock.lastActionBy ? ` • ${doorLock.lastActionBy}` : ''}
               </Text>
             </View>
+
+            {doorLock.mustChangeDefaultPin && (
+              <View
+                style={[
+                  styles.defaultPinBanner,
+                  { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' },
+                ]}
+              >
+                <Ionicons name="warning-outline" size={18} color="#B45309" />
+                <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '600', color: '#92400E' }}>
+                  Đang dùng mã PIN mặc định (1234). Vui lòng đổi mã PIN mới ở bên dưới trước khi mở khóa cửa!
+                </Text>
+              </View>
+            )}
 
             {doorLock.isLocked && (
               <TextInput
@@ -372,6 +387,15 @@ const styles = StyleSheet.create({
   lockStateTitle: { fontSize: 20, fontWeight: '800' },
   lockStateSub: { fontSize: 13, marginTop: 4, textAlign: 'center' },
   lockMeta: { fontSize: 11, marginTop: 6 },
+  defaultPinBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',

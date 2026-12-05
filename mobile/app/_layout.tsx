@@ -1,4 +1,5 @@
 import { Stack, useRouter, useSegments } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
@@ -7,9 +8,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import '@/src/config/i18n';
+import { configureForegroundNotifications } from '@/src/services/pushNotifications';
 import { Toast } from '@/src/shared/components/Toast';
 import { SmartHomeProvider, useSmartHome } from '@/src/store/SmartHomeContext';
 import { useColors } from '@/src/hooks/useColors';
+
+configureForegroundNotifications();
 
 function RootNavigator() {
   const { hydrated, user, darkMode } = useSmartHome();
@@ -26,6 +30,16 @@ function RootNavigator() {
       router.replace('/(tabs)');
     }
   }, [hydrated, router, segments, user]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = Notifications.addNotificationResponseReceivedListener(() => {
+      if (user) {
+        router.push('/(tabs)/alerts');
+      }
+    });
+    return () => sub.remove();
+  }, [router, user]);
 
   const content = !hydrated ? (
     <View

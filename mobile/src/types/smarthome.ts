@@ -92,7 +92,7 @@ export interface SensorSnapshot {
 }
 
 export interface NotificationReceipt {
-  channel: 'email' | 'sms';
+  channel: 'email' | 'sms' | 'messenger' | 'push';
   recipient: string;
   mode: 'live' | 'mock';
   status: 'sent' | 'failed';
@@ -123,6 +123,10 @@ export interface UserAccount {
   alertEmail: string;
   smsEnabled: boolean;
   emailEnabled: boolean;
+  messengerPsid?: string;
+  messengerEnabled?: boolean;
+  pushEnabled?: boolean;
+  expoPushTokens?: string[];
   createdAt: string;
 }
 
@@ -173,6 +177,7 @@ export interface AutomationRule {
   targetDeviceId?: string | null;
   sendSms: boolean;
   sendEmail: boolean;
+  sendMessenger?: boolean;
   enabled: boolean;
 }
 

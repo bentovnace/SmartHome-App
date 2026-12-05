@@ -10,6 +10,11 @@ import React, {
   useState,
 } from 'react';
 import i18n from '@/src/config/i18n';
+import {
+  configureForegroundNotifications,
+  presentLocalFireNotification,
+  registerForPushNotificationsAsync,
+} from '@/src/services/pushNotifications';
 import { createMockSnapshot, DEMO_USER } from '@/src/services/mockData';
 import {
   BackendApi,
@@ -72,7 +77,10 @@ interface SmartHomeContextValue {
   widgets: DashboardWidget[];
   automationRules: AutomationRule[];
   toast: ToastMessage | null;
+  expoPushToken: string | null;
+  pushPermissionGranted: boolean;
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
+  registerDevicePushNotifications: () => Promise<string | null>;
   login: (email: string, password: string) => Promise<void>;
   register: (payload: {
     name?: string;
@@ -85,8 +93,15 @@ interface SmartHomeContextValue {
     payload: Partial<
       Pick<
         UserAccount,
-        'name' | 'phone' | 'alertEmail' | 'smsEnabled' | 'emailEnabled'
-      >
+        | 'name'
+        | 'phone'
+        | 'alertEmail'
+        | 'smsEnabled'
+        | 'emailEnabled'
+        | 'messengerPsid'
+        | 'messengerEnabled'
+        | 'pushEnabled'
+      > & { expoPushToken?: string }
     >,
   ) => Promise<void>;
   toggleDevice: (deviceId: string, nextOn?: boolean) => Promise<void>;
@@ -177,9 +192,17 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
   );
   const [mockPin, setMockPin] = useState<string>('123456');
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [pushPermissionGranted, setPushPermissionGranted] = useState<boolean>(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastEspFireForwardedRef = useRef<boolean>(false);
+  const lastSyncedPushTokenRef = useRef<string | null>(null);
+  const pushEnabledRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    pushEnabledRef.current = user?.pushEnabled ?? true;
+  }, [user?.pushEnabled]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -329,6 +352,13 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
         if (status.fireAlertActive && !lastEspFireForwardedRef.current) {
           lastEspFireForwardedRef.current = true;
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+          showToast('CẢNH BÁO CHÁY KHẨN CẤP từ phần cứng!', 'error');
+          if (pushEnabledRef.current) {
+            presentLocalFireNotification(
+              '[KHẨN CẤP] Cảnh báo an toàn SmartHome',
+              `Nhiệt độ ${status.temperature.toFixed(1)}°C • Khói ${status.smokeLevel} ppm`,
+            ).catch(() => {});
+          }
           BackendApi.relayEspTelemetry(backendUrl, {
             temperature: status.temperature,
             humidity: status.humidity,
@@ -342,7 +372,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
         // ESP8266 may be offline on another network
       }
     }
-  }, [applySnapshot, backendUrl, connectionMode, esp8266Url, token]);
+  }, [applySnapshot, backendUrl, connectionMode, esp8266Url, showToast, token]);
 
   // WebSocket stream when in Python Backend mode
   useEffect(() => {
@@ -397,10 +427,24 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
               setDevices((prev) => prev.filter((d) => d.id !== deleted.id));
             } else if (msg.event === 'lock_updated') {
               setDoorLock(msg.data as DoorLockState);
+            } else if (msg.event === 'event_log') {
+              if (Array.isArray(msg.data)) {
+                setEventLog(msg.data as SystemEventRecord[]);
+              }
             } else if (msg.event === 'fire_alert') {
               const alert = msg.data as FireAlertRecord;
               setAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)]);
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+              if (alert.type !== 'safe') {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+                showToast(alert.message, 'error');
+                if (pushEnabledRef.current) {
+                  presentLocalFireNotification(
+                    '[KHẨN CẤP] Cảnh báo cháy SmartHome',
+                    `${alert.message} (${alert.temperature.toFixed(1)}°C • Khói ${alert.smokeLevel} ppm)`,
+                    { type: 'fire_alert', alertId: alert.id },
+                  ).catch(() => {});
+                }
+              }
             } else if (msg.event === 'fire_resolved') {
               const payload = msg.data as {
                 sensors: SensorSnapshot;
@@ -438,7 +482,7 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [applySnapshot, backendUrl, connectionMode, hydrated, refreshSnapshot, token, user]);
+  }, [applySnapshot, backendUrl, connectionMode, hydrated, refreshSnapshot, showToast, token, user]);
 
   // 1-second local clock tick for offline (>60s) detection & door countdown timers
   useEffect(() => {
@@ -658,13 +702,52 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.multiRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER]);
   }, []);
 
+  const registerDevicePushNotifications = useCallback(async () => {
+    configureForegroundNotifications();
+    const result = await registerForPushNotificationsAsync();
+    setPushPermissionGranted(result.granted);
+    if (result.token) {
+      setExpoPushToken(result.token);
+      if (
+        connectionMode === 'backend' &&
+        token &&
+        token !== 'mock-token' &&
+        lastSyncedPushTokenRef.current !== result.token
+      ) {
+        try {
+          const res = await BackendApi.registerPushToken(backendUrl, token, result.token);
+          lastSyncedPushTokenRef.current = result.token;
+          setUser(res.user);
+          await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(res.user));
+        } catch {
+          // Will retry on next session
+        }
+      }
+    }
+    return result.token;
+  }, [backendUrl, connectionMode, token]);
+
+  const userId = user?.id;
+  const userPushEnabled = user?.pushEnabled;
+  useEffect(() => {
+    if (!hydrated || !userId || userPushEnabled === false) return;
+    registerDevicePushNotifications().catch(() => {});
+  }, [hydrated, userId, userPushEnabled, registerDevicePushNotifications]);
+
   const updateProfile = useCallback(
     async (
       payload: Partial<
         Pick<
           UserAccount,
-          'name' | 'phone' | 'alertEmail' | 'smsEnabled' | 'emailEnabled'
-        >
+          | 'name'
+          | 'phone'
+          | 'alertEmail'
+          | 'smsEnabled'
+          | 'emailEnabled'
+          | 'messengerPsid'
+          | 'messengerEnabled'
+          | 'pushEnabled'
+        > & { expoPushToken?: string }
       >,
     ) => {
       if (connectionMode !== 'mock' && token && token !== 'mock-token') {
@@ -1256,7 +1339,10 @@ export function SmartHomeProvider({ children }: { children: React.ReactNode }) {
     widgets,
     automationRules,
     toast,
+    expoPushToken,
+    pushPermissionGranted,
     showToast,
+    registerDevicePushNotifications,
     login,
     register,
     logout,

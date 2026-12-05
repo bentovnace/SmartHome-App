@@ -21,6 +21,9 @@ export default function SettingsScreen() {
     user,
     language,
     darkMode,
+    expoPushToken,
+    pushPermissionGranted,
+    registerDevicePushNotifications,
     updateProfile,
     setLanguage,
     setDarkMode,
@@ -30,15 +33,21 @@ export default function SettingsScreen() {
 
   const [alertEmail, setAlertEmail] = useState(user?.alertEmail || user?.email || '');
   const [phone, setPhone] = useState(user?.phone || '');
+  const [messengerPsid, setMessengerPsid] = useState(user?.messengerPsid || '');
   const [emailEnabled, setEmailEnabled] = useState(user?.emailEnabled ?? true);
-  const [smsEnabled, setSmsEnabled] = useState(user?.smsEnabled ?? true);
+  const [smsEnabled, setSmsEnabled] = useState(user?.smsEnabled ?? false);
+  const [messengerEnabled, setMessengerEnabled] = useState(user?.messengerEnabled ?? false);
+  const [pushEnabled, setPushEnabled] = useState(user?.pushEnabled ?? true);
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
     setAlertEmail(user?.alertEmail || user?.email || '');
     setPhone(user?.phone || '');
+    setMessengerPsid(user?.messengerPsid || '');
     setEmailEnabled(user?.emailEnabled ?? true);
-    setSmsEnabled(user?.smsEnabled ?? true);
+    setSmsEnabled(user?.smsEnabled ?? false);
+    setMessengerEnabled(user?.messengerEnabled ?? false);
+    setPushEnabled(user?.pushEnabled ?? true);
   }, [user]);
 
   const handleSaveProfile = async () => {
@@ -47,13 +56,28 @@ export default function SettingsScreen() {
       await updateProfile({
         alertEmail: alertEmail.trim(),
         phone: phone.trim(),
+        messengerPsid: messengerPsid.trim(),
         emailEnabled,
         smsEnabled,
+        messengerEnabled,
+        pushEnabled,
       });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lưu thất bại', 'error');
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleEnablePushPermission = async () => {
+    const token = await registerDevicePushNotifications();
+    if (token) {
+      showToast('Đã kết nối Push Notification cho thiết bị này', 'success');
+    } else {
+      showToast(
+        'Đã bật thông báo trong ứng dụng (Push nền chỉ hoạt động trên app Android/iOS).',
+        'info',
+      );
     }
   };
 
@@ -95,6 +119,31 @@ export default function SettingsScreen() {
 
           <View style={styles.fieldGroup}>
             <Text style={[styles.label, { color: colors.textMuted }]}>
+              {t('settings.messengerPsid')}
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.surfaceAlt,
+                  color: colors.textDark,
+                },
+              ]}
+              value={messengerPsid}
+              onChangeText={setMessengerPsid}
+              keyboardType="number-pad"
+              autoCapitalize="none"
+              placeholder="Ví dụ: 40571478702466906"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={[styles.helperText, { color: colors.textMuted }]}>
+              Nhắn 1 tin cho Fanpage Bot để lấy PSID (Graph API) và dán vào đây.
+            </Text>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={[styles.label, { color: colors.textMuted }]}>
               {t('settings.alertPhone')}
             </Text>
             <TextInput
@@ -114,6 +163,37 @@ export default function SettingsScreen() {
             />
           </View>
 
+          <View style={styles.toggleRow}>
+            <Text style={[styles.toggleLabel, { color: colors.textDark }]}>
+              {t('settings.enableMessenger')}
+            </Text>
+            <Toggle checked={messengerEnabled} onChange={setMessengerEnabled} />
+          </View>
+          <View style={styles.toggleRow}>
+            <Text style={[styles.toggleLabel, { color: colors.textDark }]}>
+              {t('settings.enablePush')}
+            </Text>
+            <Toggle checked={pushEnabled} onChange={setPushEnabled} />
+          </View>
+          <View style={styles.pushStatusRow}>
+            <Text style={[styles.helperText, { color: colors.textMuted, flex: 1 }]}>
+              {expoPushToken || (user?.expoPushTokens && user.expoPushTokens.length > 0)
+                ? 'Thiết bị đã đăng ký Push Notification khi tắt/ẩn app.'
+                : pushPermissionGranted
+                  ? 'Đã cấp quyền thông báo trên thiết bị (đang dùng cảnh báo realtime).'
+                  : 'Chưa cấp quyền Push Notification nền cho thiết bị này.'}
+            </Text>
+            {!expoPushToken && (
+              <TouchableOpacity
+                onPress={handleEnablePushPermission}
+                style={[styles.miniBtn, { backgroundColor: colors.primaryLight }]}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
+                  Kích hoạt
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
           <View style={styles.toggleRow}>
             <Text style={[styles.toggleLabel, { color: colors.textDark }]}>
               {t('settings.enableEmail')}
@@ -227,6 +307,18 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 16, fontWeight: '800', marginBottom: 12 },
   fieldGroup: { marginBottom: 12 },
   label: { fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  helperText: { fontSize: 11, marginTop: 4, lineHeight: 15 },
+  pushStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  miniBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
   input: {
     height: 46,
     borderRadius: 13,

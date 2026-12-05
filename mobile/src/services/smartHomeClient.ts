@@ -91,14 +91,29 @@ export const BackendApi = {
     payload: Partial<
       Pick<
         UserAccount,
-        'name' | 'phone' | 'alertEmail' | 'smsEnabled' | 'emailEnabled'
-      >
+        | 'name'
+        | 'phone'
+        | 'alertEmail'
+        | 'smsEnabled'
+        | 'emailEnabled'
+        | 'messengerPsid'
+        | 'messengerEnabled'
+        | 'pushEnabled'
+      > & { expoPushToken?: string }
     >,
   ) {
     return requestJson<{ user: UserAccount }>(`${baseUrl}/api/auth/profile`, {
       method: 'PATCH',
       token,
       body: payload,
+    });
+  },
+
+  registerPushToken(baseUrl: string, token: string, expoPushToken: string) {
+    return requestJson<{ user: UserAccount }>(`${baseUrl}/api/auth/push-token`, {
+      method: 'POST',
+      token,
+      body: { expoPushToken },
     });
   },
 

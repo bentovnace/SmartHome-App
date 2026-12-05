@@ -158,9 +158,153 @@ async def send_fire_sms(phone_number: str, payload: dict[str, Any]) -> dict[str,
         }
 
 
+async def send_fire_messenger(psid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    sent_at = now_iso()
+    subject, body = build_fire_message(payload)
+    text = f'{subject}\n\n{body}'
+
+    page_token = os.getenv('MESSENGER_PAGE_ACCESS_TOKEN', '').strip()
+    if not page_token:
+        print(f'[Messenger Mock] To PSID: {psid} | Subject: {subject}')
+        return {
+            'channel': 'messenger',
+            'recipient': psid,
+            'mode': 'mock',
+            'status': 'sent',
+            'detail': f'Chế độ giả lập (chưa cấu hình MESSENGER_PAGE_ACCESS_TOKEN): Đã ghi nhận tin nhắn tới PSID {psid}',
+            'sentAt': sent_at,
+        }
+
+    endpoint = 'https://graph.facebook.com/v21.0/me/messages'
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                endpoint,
+                params={'access_token': page_token},
+                json={
+                    'recipient': {'id': psid},
+                    'messaging_type': 'MESSAGE_TAG',
+                    'tag': 'CONFIRMED_EVENT_UPDATE',
+                    'message': {'text': text},
+                },
+            )
+            if resp.status_code >= 400:
+                resp = await client.post(
+                    endpoint,
+                    params={'access_token': page_token},
+                    json={
+                        'recipient': {'id': psid},
+                        'messaging_type': 'RESPONSE',
+                        'message': {'text': text},
+                    },
+                )
+            if resp.status_code >= 400:
+                return {
+                    'channel': 'messenger',
+                    'recipient': psid,
+                    'mode': 'live',
+                    'status': 'failed',
+                    'detail': f'Messenger HTTP {resp.status_code}: {resp.text[:180]}',
+                    'sentAt': sent_at,
+                }
+            data = resp.json()
+            return {
+                'channel': 'messenger',
+                'recipient': psid,
+                'mode': 'live',
+                'status': 'sent',
+                'detail': f"Đã gửi Messenger thành công (msg_id: {data.get('message_id', 'ok')})",
+                'sentAt': sent_at,
+            }
+    except Exception as exc:
+        return {
+            'channel': 'messenger',
+            'recipient': psid,
+            'mode': 'live',
+            'status': 'failed',
+            'detail': f'Lỗi gửi Messenger: {exc}',
+            'sentAt': sent_at,
+        }
+
+
+async def send_fire_push(expo_push_token: str, payload: dict[str, Any]) -> dict[str, Any]:
+    sent_at = now_iso()
+    subject, body = build_fire_message(payload)
+    endpoint = 'https://exp.host/--/api/v2/push/send'
+    push_body = payload.get('reason') or body.splitlines()[0]
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                endpoint,
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                },
+                json={
+                    'to': expo_push_token,
+                    'sound': 'default',
+                    'priority': 'high',
+                    'channelId': 'fire-alerts',
+                    'title': subject,
+                    'body': push_body,
+                    'data': {
+                        'type': 'fire_alert',
+                        'status': payload.get('status', 'ALERT'),
+                        'temperature': payload.get('temperature'),
+                        'humidity': payload.get('humidity'),
+                        'smokeLevel': payload.get('smokeLevel'),
+                        'gasLevel': payload.get('gasLevel', 0),
+                        'triggeredAt': payload.get('triggeredAt'),
+                    },
+                },
+            )
+            if resp.status_code >= 400:
+                return {
+                    'channel': 'push',
+                    'recipient': expo_push_token,
+                    'mode': 'live',
+                    'status': 'failed',
+                    'detail': f'Expo Push HTTP {resp.status_code}: {resp.text[:180]}',
+                    'sentAt': sent_at,
+                }
+            res_json = resp.json()
+            ticket = res_json.get('data')
+            if isinstance(ticket, list):
+                ticket = ticket[0] if ticket else {}
+            if isinstance(ticket, dict) and ticket.get('status') == 'error':
+                return {
+                    'channel': 'push',
+                    'recipient': expo_push_token,
+                    'mode': 'live',
+                    'status': 'failed',
+                    'detail': f"Lỗi Expo Push: {ticket.get('message', 'unknown')}",
+                    'sentAt': sent_at,
+                }
+            return {
+                'channel': 'push',
+                'recipient': expo_push_token,
+                'mode': 'live',
+                'status': 'sent',
+                'detail': 'Đã gửi Push Notification tới ứng dụng trên điện thoại',
+                'sentAt': sent_at,
+            }
+    except Exception as exc:
+        return {
+            'channel': 'push',
+            'recipient': expo_push_token,
+            'mode': 'live',
+            'status': 'failed',
+            'detail': f'Lỗi gửi Push Notification: {exc}',
+            'sentAt': sent_at,
+        }
+
+
 async def dispatch_fire_notifications(users: list[dict[str, Any]], payload: dict[str, Any]) -> list[dict[str, Any]]:
     email_targets: set[str] = set()
     phone_targets: set[str] = set()
+    messenger_targets: set[str] = set()
+    push_targets: set[str] = set()
 
     for user in users:
         email = (user.get('alertEmail') or user.get('email') or '').strip()
@@ -169,9 +313,22 @@ async def dispatch_fire_notifications(users: list[dict[str, Any]], payload: dict
         phone = (user.get('phone') or '').strip()
         if user.get('smsEnabled') and phone:
             phone_targets.add(phone)
+        psid = (user.get('messengerPsid') or '').strip()
+        if user.get('messengerEnabled') and psid:
+            messenger_targets.add(psid)
+        if user.get('pushEnabled', True):
+            single_token = (user.get('expoPushToken') or '').strip()
+            if single_token:
+                push_targets.add(single_token)
+            for token in user.get('expoPushTokens') or []:
+                clean_token = str(token or '').strip()
+                if clean_token:
+                    push_targets.add(clean_token)
 
     tasks = [send_fire_email(email, payload) for email in sorted(email_targets)]
     tasks.extend(send_fire_sms(phone, payload) for phone in sorted(phone_targets))
+    tasks.extend(send_fire_messenger(psid, payload) for psid in sorted(messenger_targets))
+    tasks.extend(send_fire_push(token, payload) for token in sorted(push_targets))
     if not tasks:
         return []
     return list(await asyncio.gather(*tasks))

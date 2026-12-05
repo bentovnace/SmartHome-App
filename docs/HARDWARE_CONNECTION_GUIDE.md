@@ -15,9 +15,10 @@
 - **Mật khẩu**: `123456`
 - **Device Token phần cứng (`x-device-token`)**: `sh_user1_hw_token`
 
-Đặc điểm của `user1` (và mọi tài khoản mới tạo ở chế độ *Clean Mode* trên `/admin`):
-- Khởi tạo **0 thiết bị mẫu**, **0 biểu đồ giả**, **0 log giả**, thông số cảm biến ban đầu bằng `0`, bộ giả lập simulator tắt hoàn toàn cho riêng workspace này.
-- Dữ liệu trên App Android chỉ thay đổi khi phần cứng thật gửi request lên Server (hoặc khi người dùng tự thêm thiết bị / điều khiển trên App).
+Đặc điểm của `user1`:
+- Đã cấu hình sẵn **2 đèn khớp phần cứng (`Đèn 1` PF11/IN2, `Đèn 2` PD6/IN3)**, **Khóa cửa chính (PD2/IN1, PIN mặc định `1234` bắt buộc đổi lần đầu khớp STM32 EEPROM)**, các widget dashboard và quy tắc cảnh báo.
+- **0 biểu đồ giả**, **0 log giả**, thông số cảm biến ban đầu bằng `0`, bộ giả lập simulator tắt hoàn toàn cho riêng workspace này.
+- Dữ liệu trên App Android chỉ thay đổi khi phần cứng thật gửi request lên Server (hoặc khi người dùng điều khiển trên App).
 
 ---
 
@@ -78,33 +79,38 @@ Khi người dùng bấm **Bật/Tắt thiết bị**, **Mở khóa cửa**, ho�
   "targetUserId": "user-1",
   "commands": [
     {
-      "id": "cmd-1733223000123-a1b2",
+      "id": "cmd-12345678-a1b2",
       "type": "DEVICE",
-      "deviceId": "dev-1733222900",
-      "pin": "PD2",
+      "deviceId": "dev-light-1",
+      "pin": "PF11 (IN2)",
       "relayChannel": 1,
       "isOn": true,
-      "level": 80
+      "level": 100,
+      "uartLine": "CMD:cmd-12345678-a1b2,LIGHT,1,1"
     },
     {
-      "id": "cmd-1733223005999-c3d4",
+      "id": "cmd-12345679-c3d4",
       "type": "DOOR",
       "isLocked": false,
       "pulseSeconds": 3,
-      "uartLine": "CMD:1733223005,UNLOCK"
+      "uartLine": "CMD:cmd-12345679-c3d4,UNLOCK,2580"
     }
   ]
 }
 ```
 
 ### C. Xác nhận đã thực thi lệnh (`POST /api/iot/commands/ack`)
-Sau khi STM32/ESP8266 thực thi xong lệnh trong `commands`, gửi danh sách `commandIds` để xóa khỏi hàng đợi:
+Sau khi STM32 trả về `RES:<id>,OK|ERR|BUSY`, ESP8266 gửi danh sách `commandIds` (và tùy chọn `results`) để xóa khỏi hàng đợi:
 - **URL**: `POST https://smarthome-backend-i7q3.onrender.com/api/iot/commands/ack`
 - **Header**: `x-device-token: sh_user1_hw_token`
 - **Body**:
 ```json
 {
-  "commandIds": ["cmd-1733223000123-a1b2", "cmd-1733223005999-c3d4"]
+  "commandIds": ["cmd-12345678-a1b2", "cmd-12345679-c3d4"],
+  "results": [
+    {"id": "cmd-12345678-a1b2", "status": "OK"},
+    {"id": "cmd-12345679-c3d4", "status": "OK"}
+  ]
 }
 ```
 
